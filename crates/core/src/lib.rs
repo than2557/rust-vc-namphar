@@ -18,6 +18,8 @@ pub enum AppError {
     Conflict(String),
     #[error("unauthorized")]
     Unauthorized,
+    #[error("forbidden")]
+    Forbidden,
     #[error("invalid request: {0}")]
     Validation(String),
     #[error("internal error")]
@@ -60,4 +62,5 @@ pub struct AppState {
     pub pool: PgPool,
     pub jwt_keys: rusttalk_security::JwtKeys,
     pub config: Arc<AppConfig>,
+    pub connections: Arc<rusttalk_signaling::ConnectionRegistry>,
 }

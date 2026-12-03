@@ -4,4 +4,13 @@ version = "0.1.0"
 edition = "2024"
 
 [dependencies]
+rusttalk-common = { version = "0.1.0", path = "../common" }
+rusttalk-core = { version = "0.1.0", path = "../core" }
+rusttalk-database = { version = "0.1.0", path = "../database" }
+rusttalk-protocol = { version = "0.1.0", path = "../protocol" }
+sqlx = { version = "0.9.1", default-features = false, features = ["postgres", "runtime-tokio", "tls-rustls", "uuid", "time"] }
 thiserror = "2.0.21"
+time = { version = "0.3.55", features = ["serde"] }
+tokio = { version = "1.54.1", features = ["full"] }
+tracing = "0.1.44"
+uuid = { version = "1.29.3", features = ["v4", "serde"] }

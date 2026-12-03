@@ -1,5 +1,8 @@
 pub mod auth;
+pub mod conversations;
 pub mod health;
+pub mod users;
+pub mod ws;
 
 use axum::Router;
 use axum::routing::{get, post};
@@ -15,10 +18,20 @@ pub fn build_router(state: AppState) -> Router {
         .route("/auth/login", post(auth::login))
         .route("/auth/refresh", post(auth::refresh))
         .route("/auth/logout", post(auth::logout))
-        .route("/auth/me", get(auth::me));
+        .route("/auth/me", get(auth::me))
+        .route(
+            "/conversations",
+            get(conversations::list_conversations).post(conversations::create_conversation),
+        )
+        .route(
+            "/conversations/{conversation_id}/messages",
+            get(conversations::list_messages).post(conversations::send_message),
+        )
+        .route("/users/lookup", get(users::lookup_user));
 
     Router::new()
         .route("/health", get(health::health))
+        .route("/ws", get(ws::ws_handler))
         .nest("/api/v1", v1)
         .layer(TraceLayer::new_for_http())
         .layer(cors)

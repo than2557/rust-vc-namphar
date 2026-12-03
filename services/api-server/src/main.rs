@@ -35,6 +35,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         pool,
         jwt_keys,
         config: Arc::new(config),
+        connections: Arc::new(rusttalk_signaling::ConnectionRegistry::new()),
     };
 
     let app = routes::build_router(state);

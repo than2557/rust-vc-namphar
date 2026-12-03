@@ -44,3 +44,47 @@ pub struct UserSession {
     pub created_at: OffsetDateTime,
     pub updated_at: OffsetDateTime,
 }
+
+#[derive(Debug, Clone, sqlx::FromRow)]
+pub struct Conversation {
+    pub id: Id,
+    pub kind: String,
+    pub name: Option<String>,
+    pub topic: Option<String>,
+    pub owner_id: Option<Id>,
+    pub server_id: Option<Id>,
+    pub created_at: OffsetDateTime,
+    pub updated_at: OffsetDateTime,
+    pub deleted_at: Option<OffsetDateTime>,
+}
+
+/// A conversation row joined with the caller's unread count and, for direct
+/// conversations, the other member's identity — exactly what
+/// `GET /conversations` needs to render a conversation list without N+1
+/// follow-up requests.
+#[derive(Debug, Clone, sqlx::FromRow)]
+pub struct ConversationSummary {
+    pub id: Id,
+    pub kind: String,
+    pub name: Option<String>,
+    pub server_id: Option<Id>,
+    pub created_at: OffsetDateTime,
+    pub last_message_at: Option<OffsetDateTime>,
+    pub unread_count: i64,
+    pub other_user_id: Option<Id>,
+    pub other_username: Option<String>,
+    pub other_display_name: Option<String>,
+}
+
+#[derive(Debug, Clone, sqlx::FromRow)]
+pub struct Message {
+    pub id: Id,
+    pub conversation_id: Id,
+    pub sender_id: Option<Id>,
+    pub reply_to_message_id: Option<Id>,
+    pub message_type: String,
+    pub content: Option<String>,
+    pub edited_at: Option<OffsetDateTime>,
+    pub deleted_at: Option<OffsetDateTime>,
+    pub created_at: OffsetDateTime,
+}

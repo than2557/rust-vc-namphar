@@ -3772,13 +3772,16 @@ dependencies = [
  "axum",
  "axum-extra",
  "dotenvy",
+ "futures-util",
  "rusttalk-auth",
  "rusttalk-common",
  "rusttalk-config",
  "rusttalk-core",
  "rusttalk-database",
+ "rusttalk-messaging",
  "rusttalk-protocol",
  "rusttalk-security",
+ "rusttalk-signaling",
  "serde",
  "serde_json",
  "sqlx",
@@ -3835,6 +3838,7 @@ dependencies = [
  "rusttalk-config",
  "rusttalk-database",
  "rusttalk-security",
+ "rusttalk-signaling",
  "serde",
  "sqlx",
  "thiserror 2.0.21",
@@ -3871,7 +3875,16 @@ dependencies = [
 name = "rusttalk-messaging"
 version = "0.1.0"
 dependencies = [
+ "rusttalk-common",
+ "rusttalk-core",
+ "rusttalk-database",
+ "rusttalk-protocol",
+ "sqlx",
  "thiserror 2.0.21",
+ "time",
+ "tokio",
+ "tracing",
+ "uuid",
 ]
 
 [[package]]
@@ -3905,7 +3918,11 @@ dependencies = [
 name = "rusttalk-signaling"
 version = "0.1.0"
 dependencies = [
+ "rusttalk-common",
+ "rusttalk-protocol",
+ "serde_json",
  "thiserror 2.0.21",
+ "tokio",
 ]
 
 [[package]]

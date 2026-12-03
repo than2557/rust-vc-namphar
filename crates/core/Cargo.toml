@@ -8,6 +8,7 @@ rusttalk-common = { version = "0.1.0", path = "../common" }
 rusttalk-config = { version = "0.1.0", path = "../config" }
 rusttalk-database = { version = "0.1.0", path = "../database" }
 rusttalk-security = { version = "0.1.0", path = "../security" }
+rusttalk-signaling = { version = "0.1.0", path = "../signaling" }
 serde = { version = "1.0.229", features = ["derive"] }
 sqlx = { version = "0.9.1", default-features = false, features = ["postgres", "runtime-tokio", "tls-rustls", "uuid", "time"] }
 thiserror = "2.0.21"

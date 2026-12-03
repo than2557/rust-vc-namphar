@@ -1,6 +1,6 @@
 use axum::Json;
 use axum::extract::State;
-use axum::http::HeaderMap;
+use axum::http::{HeaderMap, StatusCode};
 use rusttalk_core::AppState;
 use rusttalk_protocol::rest::auth::{AuthResponse, LoginRequest, RefreshRequest, RegisterRequest};
 use rusttalk_protocol::rest::user::UserDto;
@@ -64,9 +64,9 @@ pub async fn refresh(
     Ok(Json(response))
 }
 
-pub async fn logout(State(state): State<AppState>, user: AuthUser) -> Result<(), ApiError> {
+pub async fn logout(State(state): State<AppState>, user: AuthUser) -> Result<StatusCode, ApiError> {
     rusttalk_auth::logout(&state.pool, user.session_id).await?;
-    Ok(())
+    Ok(StatusCode::NO_CONTENT)
 }
 
 pub async fn me(State(state): State<AppState>, user: AuthUser) -> Result<Json<UserDto>, ApiError> {

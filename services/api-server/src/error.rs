@@ -24,6 +24,11 @@ impl IntoResponse for ApiError {
                 "unauthorized",
                 "invalid credentials or session".to_string(),
             ),
+            AppError::Forbidden => (
+                StatusCode::FORBIDDEN,
+                "forbidden",
+                "you are not allowed to perform this action".to_string(),
+            ),
             AppError::Validation(_) => (
                 StatusCode::UNPROCESSABLE_ENTITY,
                 "validation_error",

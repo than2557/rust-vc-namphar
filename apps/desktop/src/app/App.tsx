@@ -1,6 +1,6 @@
 import { useEffect } from "react";
 import { AuthScreen } from "../features/auth/AuthScreen";
-import { HomeScreen } from "../features/chat/HomeScreen";
+import { ChatScreen } from "../features/chat/ChatScreen";
 import { useAuthStore } from "../stores/authStore";
 
 export function App() {
@@ -19,5 +19,5 @@ export function App() {
     );
   }
 
-  return status === "authenticated" ? <HomeScreen /> : <AuthScreen />;
+  return status === "authenticated" ? <ChatScreen /> : <AuthScreen />;
 }

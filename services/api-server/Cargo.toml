@@ -7,18 +7,21 @@ edition = "2024"
 axum = { version = "0.8.9", features = ["ws"] }
 axum-extra = { version = "0.12.6", features = ["typed-header"] }
 dotenvy = "0.15.7"
+futures-util = "0.3.31"
 rusttalk-auth = { version = "0.1.0", path = "../../crates/auth" }
 rusttalk-common = { version = "0.1.0", path = "../../crates/common" }
 rusttalk-config = { version = "0.1.0", path = "../../crates/config" }
 rusttalk-core = { version = "0.1.0", path = "../../crates/core" }
 rusttalk-database = { version = "0.1.0", path = "../../crates/database" }
+rusttalk-messaging = { version = "0.1.0", path = "../../crates/messaging" }
 rusttalk-protocol = { version = "0.1.0", path = "../../crates/protocol" }
 rusttalk-security = { version = "0.1.0", path = "../../crates/security" }
+rusttalk-signaling = { version = "0.1.0", path = "../../crates/signaling" }
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.154"
 sqlx = { version = "0.9.1", default-features = false, features = ["postgres", "runtime-tokio", "tls-rustls"] }
 thiserror = "2.0.21"
-time = { version = "0.3.55", features = ["serde", "formatting"] }
+time = { version = "0.3.55", features = ["serde", "formatting", "parsing"] }
 tokio = { version = "1.54.1", features = ["full"] }
 tower = "0.5.3"
 tower-http = { version = "0.7.1", features = ["cors", "trace", "limit", "timeout"] }
