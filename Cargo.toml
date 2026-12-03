@@ -1,0 +1,33 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/core",
+    "crates/config",
+    "crates/auth",
+    "crates/database",
+    "crates/messaging",
+    "crates/signaling",
+    "crates/voice",
+    "crates/protocol",
+    "crates/security",
+    "crates/common",
+    "services/api-server",
+    "apps/desktop/src-tauri",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+authors = ["RustTalk Contributors"]
+repository = "https://github.com/rusttalk/rusttalk"
+
+[profile.dev]
+debug = 1
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1
+panic = "unwind"
+strip = "symbols"

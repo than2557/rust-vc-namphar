@@ -1,0 +1,10 @@
+[package]
+name = "rusttalk-common"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+base64 = "0.23.1"
+serde = { version = "1.0.229", features = ["derive"] }
+time = { version = "0.3.55", features = ["serde", "macros", "formatting"] }
+uuid = { version = "1.29.3", features = ["v4", "serde"] }

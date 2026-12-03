@@ -1,0 +1,20 @@
+/target
+**/target
+node_modules
+dist
+.env
+*.log
+.DS_Store
+Thumbs.db
+
+# Tauri build output
+apps/desktop/src-tauri/target
+apps/desktop/src-tauri/gen
+
+# Claude Code session-local runtime state (not project config)
+.claude/*.lock
+
+# NOTE: crates/database/.sqlx (the sqlx offline query cache) is intentionally
+# NOT ignored - it is committed so `cargo build` works without a live
+# database (CI, other machines). Regenerate it with:
+#   cargo sqlx prepare --workspace -- --all-targets

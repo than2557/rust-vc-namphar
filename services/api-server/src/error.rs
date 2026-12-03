@@ -1,0 +1,44 @@
+use axum::Json;
+use axum::http::StatusCode;
+use axum::response::{IntoResponse, Response};
+use rusttalk_core::AppError;
+use rusttalk_protocol::rest::ErrorResponse;
+
+/// Maps the backend's transport-agnostic `AppError` onto HTTP status codes
+/// and the project's consistent `{"error": {"code", "message"}}` body.
+pub struct ApiError(pub AppError);
+
+impl From<AppError> for ApiError {
+    fn from(err: AppError) -> Self {
+        Self(err)
+    }
+}
+
+impl IntoResponse for ApiError {
+    fn into_response(self) -> Response {
+        let (status, code, message) = match &self.0 {
+            AppError::NotFound => (StatusCode::NOT_FOUND, "not_found", self.0.to_string()),
+            AppError::Conflict(_) => (StatusCode::CONFLICT, "conflict", self.0.to_string()),
+            AppError::Unauthorized => (
+                StatusCode::UNAUTHORIZED,
+                "unauthorized",
+                "invalid credentials or session".to_string(),
+            ),
+            AppError::Validation(_) => (
+                StatusCode::UNPROCESSABLE_ENTITY,
+                "validation_error",
+                self.0.to_string(),
+            ),
+            AppError::Internal(err) => {
+                tracing::error!(error = %err, "internal error");
+                (
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    "internal_error",
+                    "an unexpected error occurred".to_string(),
+                )
+            }
+        };
+
+        (status, Json(ErrorResponse::new(code, message))).into_response()
+    }
+}

@@ -1,0 +1,618 @@
+# RustTalk — REST API Reference
+
+Base path: **`/api/v1`**, served behind Caddy over HTTPS (see
+`docs/architecture/deployment.md`). All request/response bodies are JSON
+(`Content-Type: application/json`) unless explicitly noted (file upload endpoints use
+`multipart/form-data`).
+
+## Conventions
+
+### Authentication
+
+Every endpoint except `POST /auth/register` and `POST /auth/login` requires a bearer
+access token:
+
+```
+Authorization: Bearer <access_token>
+```
+
+Access tokens are short-lived JWTs issued by `POST /auth/login` /
+`POST /auth/refresh`. See `docs/security/security-model.md` for the full token-rotation
+model.
+
+### Error response shape
+
+Every non-2xx response uses a single, consistent envelope:
+
+```json
+{
+  "error": {
+    "code": "invalid_credentials",
+    "message": "Email or password is incorrect."
+  }
+}
+```
+
+`code` is a stable, machine-readable snake_case string (safe to match on in client code);
+`message` is a human-readable description (safe to display, but not guaranteed stable
+across versions — clients should branch on `code`, not `message`). Common codes used
+throughout:
+
+| HTTP status | `code` examples | Meaning |
+|---|---|---|
+| 400 | `validation_error`, `malformed_request` | Request body/params failed validation |
+| 401 | `unauthenticated`, `invalid_credentials`, `token_expired` | Missing/invalid/expired credentials |
+| 403 | `forbidden`, `insufficient_permissions` | Authenticated, but not allowed to perform this action |
+| 404 | `not_found` | Resource does not exist or caller cannot see it |
+| 409 | `conflict`, `already_exists` | State conflict (e.g. duplicate username) |
+| 413 | `payload_too_large` | Upload/body exceeds configured limit |
+| 422 | `unprocessable_entity` | Well-formed but semantically invalid (e.g. room already full) |
+| 429 | `rate_limited` | Rate limit exceeded (see `docs/security/security-model.md`) |
+| 500 | `internal_error` | Unexpected server error |
+
+### Pagination
+
+List endpoints that can grow unbounded (notably messages) use **keyset pagination**, never
+offset-based pagination or full-history loads (see `docs/database/erd.md` §8). The
+convention:
+
+- Request: `?limit=50&before=<cursor>` (cursor is an opaque, base64-encoded
+  `(created_at, id)` pair; omit `before` to get the most recent page).
+- Response: `{"data": [...], "next_cursor": "<opaque string>" | null}`. `next_cursor` is
+  `null` when there is no older page.
+
+### Timestamps and IDs
+
+All timestamps are ISO-8601 / RFC-3339 in UTC (`"2026-03-14T08:21:00Z"`). All resource
+IDs are UUIDs (v7) rendered as standard hyphenated strings.
+
+---
+
+## Authentication
+
+### `POST /auth/register`
+
+Create a new user account.
+
+Request:
+```json
+{
+  "username": "ferris",
+  "email": "ferris@example.com",
+  "password": "correct horse battery staple",
+  "display_name": "Ferris"
+}
+```
+
+Response `201 Created`:
+```json
+{
+  "user": {
+    "id": "018f1e3a-7c2e-7b56-8e2a-5a6b6a0a0b11",
+    "username": "ferris",
+    "email": "ferris@example.com",
+    "display_name": "Ferris",
+    "created_at": "2026-03-14T08:21:00Z"
+  }
+}
+```
+
+Errors: `409 already_exists` (username/email taken), `400 validation_error` (weak
+password, invalid email format).
+
+### `POST /auth/login`
+
+Exchange credentials for an access/refresh token pair.
+
+Request:
+```json
+{
+  "email": "ferris@example.com",
+  "password": "correct horse battery staple",
+  "device_name": "ferris-laptop"
+}
+```
+
+Response `200 OK`:
+```json
+{
+  "access_token": "eyJhbGciOiJFZDI1NTE5In0...",
+  "refresh_token": "eyJhbGciOiJFZDI1NTE5In0...",
+  "expires_in": 900,
+  "user": { "id": "018f1e3a-...", "username": "ferris" },
+  "device_id": "018f1e3b-aa11-7c22-9d3e-112233445566"
+}
+```
+
+`expires_in` is the access token's lifetime in seconds (see
+`docs/security/security-model.md` for the locked lifetime values). The refresh token is
+intended for storage in the OS keychain via Tauri, never in plain local storage.
+
+Errors: `401 invalid_credentials`, `429 rate_limited` (login attempts are rate-limited
+per-account and per-IP).
+
+### `POST /auth/refresh`
+
+Exchange a valid, unexpired, unrevoked refresh token for a new access/refresh token pair
+(refresh token rotation — the presented refresh token is invalidated and a new one
+issued on every use).
+
+Request:
+```json
+{ "refresh_token": "eyJhbGciOiJFZDI1NTE5In0..." }
+```
+
+Response `200 OK`:
+```json
+{
+  "access_token": "eyJhbGciOiJFZDI1NTE5In0...",
+  "refresh_token": "eyJhbGciOiJFZDI1NTE5In0...",
+  "expires_in": 900
+}
+```
+
+Errors: `401 token_expired` / `401 unauthenticated` (token revoked, reused after
+rotation, or unknown — see the reuse-detection note in
+`docs/security/security-model.md`).
+
+### `POST /auth/logout`
+
+Revoke the current session's refresh token (and, optionally per request body, all
+sessions for the account).
+
+Request:
+```json
+{ "all_devices": false }
+```
+
+Response `204 No Content`.
+
+### `GET /auth/me`
+
+Return the authenticated principal's identity and active session summary (distinct from
+`GET /users/me`, which returns full profile data) — useful for a cheap "am I still logged
+in / who am I" check.
+
+Response `200 OK`:
+```json
+{
+  "user_id": "018f1e3a-7c2e-7b56-8e2a-5a6b6a0a0b11",
+  "username": "ferris",
+  "session_id": "018f1e3c-...",
+  "device_id": "018f1e3b-..."
+}
+```
+
+---
+
+## Users
+
+### `GET /users/me`
+
+Response `200 OK`:
+```json
+{
+  "id": "018f1e3a-7c2e-7b56-8e2a-5a6b6a0a0b11",
+  "username": "ferris",
+  "email": "ferris@example.com",
+  "display_name": "Ferris",
+  "avatar_url": "https://chat.example.com/files/avatars/018f1e3a.png",
+  "bio": "Crab enthusiast.",
+  "created_at": "2026-01-02T10:00:00Z"
+}
+```
+
+### `PATCH /users/me`
+
+Partial update of the caller's own profile.
+
+Request:
+```json
+{ "display_name": "Ferris the Crab", "bio": "Systems programmer." }
+```
+
+Response `200 OK`: updated user object (same shape as `GET /users/me`).
+
+Errors: `400 validation_error` (e.g. display name too long).
+
+### `GET /users/{user_id}`
+
+Public profile lookup for another user.
+
+Response `200 OK`:
+```json
+{
+  "id": "018f1e3d-...",
+  "username": "gopher",
+  "display_name": "Gopher",
+  "avatar_url": "https://chat.example.com/files/avatars/018f1e3d.png"
+}
+```
+
+Errors: `404 not_found` (unknown or soft-deleted user).
+
+### `GET /users/search`
+
+Query:
+```
+GET /users/search?q=fer&limit=20
+```
+
+Response `200 OK`:
+```json
+{
+  "data": [
+    { "id": "018f1e3a-...", "username": "ferris", "display_name": "Ferris" }
+  ]
+}
+```
+
+---
+
+## Devices
+
+### `GET /devices`
+
+List devices (and thus active-session-capable endpoints) registered to the caller.
+
+Response `200 OK`:
+```json
+{
+  "data": [
+    {
+      "id": "018f1e3b-aa11-7c22-9d3e-112233445566",
+      "device_name": "ferris-laptop",
+      "platform": "windows",
+      "last_seen_at": "2026-03-14T08:20:00Z",
+      "created_at": "2026-01-02T10:00:00Z"
+    }
+  ]
+}
+```
+
+### `POST /devices`
+
+Register a new device (typically called automatically by the desktop client on first
+launch on a machine, ahead of or alongside login).
+
+Request:
+```json
+{ "device_name": "ferris-desktop-linux", "platform": "linux" }
+```
+
+Response `201 Created`: the created device object.
+
+### `DELETE /devices/{device_id}`
+
+Remove a device and revoke any sessions bound to it (remote "sign out this device").
+
+Response `204 No Content`.
+
+Errors: `403 forbidden` (device belongs to another user), `404 not_found`.
+
+---
+
+## Conversations
+
+### `GET /conversations`
+
+List conversations the caller is a member of, most recently active first.
+
+Response `200 OK`:
+```json
+{
+  "data": [
+    {
+      "id": "018f2000-...",
+      "kind": "direct",
+      "name": null,
+      "server_id": null,
+      "last_message_at": "2026-03-14T08:19:00Z",
+      "unread_count": 3
+    },
+    {
+      "id": "018f2001-...",
+      "kind": "group",
+      "name": "project-rusttalk",
+      "server_id": "018f1000-...",
+      "last_message_at": "2026-03-14T07:55:00Z",
+      "unread_count": 0
+    }
+  ]
+}
+```
+
+### `POST /conversations`
+
+Create a direct or group conversation. For `kind: "direct"`, if a direct conversation
+already exists between the caller and the given member, the existing conversation is
+returned instead of creating a duplicate (see `docs/database/erd.md` §2).
+
+Request:
+```json
+{ "kind": "direct", "member_ids": ["018f1e3d-..."] }
+```
+
+or:
+
+```json
+{
+  "kind": "group",
+  "name": "project-rusttalk",
+  "member_ids": ["018f1e3d-...", "018f1e3e-..."],
+  "server_id": "018f1000-..."
+}
+```
+
+Response `201 Created` (or `200 OK` for the direct-conversation dedup case):
+```json
+{
+  "id": "018f2000-...",
+  "kind": "direct",
+  "name": null,
+  "server_id": null,
+  "created_at": "2026-03-14T08:00:00Z"
+}
+```
+
+### `GET /conversations/{conversation_id}`
+
+Response `200 OK`: conversation object as above, including `member_count`.
+
+Errors: `403 forbidden` (caller is not a member), `404 not_found`.
+
+### `GET /conversations/{conversation_id}/members`
+
+Response `200 OK`:
+```json
+{
+  "data": [
+    {
+      "user_id": "018f1e3a-...",
+      "username": "ferris",
+      "role": "admin",
+      "joined_at": "2026-03-14T08:00:00Z"
+    },
+    {
+      "user_id": "018f1e3d-...",
+      "username": "gopher",
+      "role": "member",
+      "joined_at": "2026-03-14T08:00:00Z"
+    }
+  ]
+}
+```
+
+---
+
+## Messages
+
+### `GET /conversations/{conversation_id}/messages`
+
+Keyset-paginated message history (see Conventions, and
+`docs/database/erd.md` §8 — this endpoint never returns full history in one call).
+
+Query:
+```
+GET /conversations/{conversation_id}/messages?limit=50&before=eyJjcmVhdGVkX2F0IjoiMjAyNi0wMy0xNFQwODoxOTowMFoiLCJpZCI6IjAxOGYyMDEwIn0
+```
+
+Response `200 OK`:
+```json
+{
+  "data": [
+    {
+      "id": "018f2010-...",
+      "conversation_id": "018f2000-...",
+      "author_id": "018f1e3a-...",
+      "body": "hey, pushed the signaling crate",
+      "is_edited": false,
+      "attachments": [],
+      "reactions": [{ "emoji": "👍", "count": 1, "me": false }],
+      "created_at": "2026-03-14T08:19:00Z"
+    }
+  ],
+  "next_cursor": "eyJjcmVhdGVkX2F0IjoiMjAyNi0wMy0xNFQwODoxODowMFoiLCJpZCI6IjAxOGYyMDBmIn0"
+}
+```
+
+### `POST /conversations/{conversation_id}/messages`
+
+Create a new message. Attachment upload is a two-step process in this spec: attachments
+are uploaded separately and referenced by ID (kept out of this JSON endpoint to keep the
+message-create path uniformly `application/json`); the exact attachment-upload endpoint
+shape is an implementation detail of Phase 5 and is referenced here by the
+`attachment_ids` field it populates.
+
+Request:
+```json
+{ "body": "hey, pushed the signaling crate", "attachment_ids": [] }
+```
+
+Response `201 Created`: created message object (same shape as in the list above).
+
+Errors: `403 forbidden` (not a member / conversation is read-only for this role),
+`400 validation_error` (empty body with no attachments), `413 payload_too_large`.
+
+### `PATCH /messages/{message_id}`
+
+Edit a message the caller authored.
+
+Request:
+```json
+{ "body": "hey, pushed the signaling crate (fixed the ICE relay bug)" }
+```
+
+Response `200 OK`: updated message object, `is_edited: true`.
+
+Errors: `403 forbidden` (not the author and lacks `messages.edit_any`), `404 not_found`.
+
+### `DELETE /messages/{message_id}`
+
+Soft-delete a message (sets `deleted_at`; clients render a tombstone).
+
+Response `204 No Content`.
+
+Errors: `403 forbidden` (not the author and lacks `messages.delete_any`).
+
+### `POST /messages/{message_id}/reactions`
+
+Add (or, if already present from this user, this is idempotent and a no-op) a reaction.
+
+Request:
+```json
+{ "emoji": "👍" }
+```
+
+Response `201 Created`:
+```json
+{ "message_id": "018f2010-...", "emoji": "👍", "count": 2 }
+```
+
+---
+
+## Voice
+
+### `POST /voice/calls`
+
+Place a 1:1 call.
+
+Request:
+```json
+{ "callee_id": "018f1e3d-..." }
+```
+
+Response `201 Created`:
+```json
+{
+  "id": "018f3000-...",
+  "caller_id": "018f1e3a-...",
+  "callee_id": "018f1e3d-...",
+  "status": "ringing",
+  "created_at": "2026-03-14T08:25:00Z"
+}
+```
+
+Errors: `422 unprocessable_entity` (`code: "already_in_call"` if either party is already
+on an active call).
+
+### `POST /voice/calls/{call_id}/accept`
+
+Response `200 OK`: call object with `status: "accepted"`, `accepted_at` set. Triggers
+`call.accepted` to the caller over WebSocket (see
+`docs/api/websocket-events.md`).
+
+### `POST /voice/calls/{call_id}/reject`
+
+Response `200 OK`: call object with `status: "rejected"`.
+
+### `POST /voice/calls/{call_id}/end`
+
+Response `200 OK`: call object with `status: "ended"`, `ended_at` set. Valid from either
+party, at any point after `accepted` (or to cancel a still-`ringing` call).
+
+### `POST /voice/rooms`
+
+Create a group voice room.
+
+Request:
+```json
+{ "name": "standup", "server_id": "018f1000-..." }
+```
+
+Response `201 Created`:
+```json
+{
+  "id": "018f4000-...",
+  "name": "standup",
+  "server_id": "018f1000-...",
+  "max_participants": 20,
+  "created_at": "2026-03-14T08:30:00Z"
+}
+```
+
+### `POST /voice/rooms/{room_id}/join`
+
+Registers room membership server-side (distinct from, and a prerequisite to, calling
+`POST /voice/rooms/{room_id}/token` to actually obtain SFU credentials — this endpoint is
+what enforces the 20-participant cap and emits `voice.room.joined`).
+
+Response `200 OK`:
+```json
+{ "room_id": "018f4000-...", "user_id": "018f1e3a-...", "joined_at": "2026-03-14T08:31:00Z" }
+```
+
+Errors: `422 unprocessable_entity` (`code: "room_full"`).
+
+### `POST /voice/rooms/{room_id}/leave`
+
+Response `204 No Content`.
+
+### `GET /voice/rooms/{room_id}`
+
+Response `200 OK`:
+```json
+{
+  "id": "018f4000-...",
+  "name": "standup",
+  "server_id": "018f1000-...",
+  "max_participants": 20,
+  "member_count": 4,
+  "members": [
+    { "user_id": "018f1e3a-...", "is_muted": false, "is_speaking": true }
+  ]
+}
+```
+
+### `POST /voice/rooms/{room_id}/token`
+
+Mint a short-lived LiveKit access token for the caller to join this room's SFU session
+(see `docs/architecture/voice-architecture.md` §2.3). Requires the caller to already have
+an active `voice_room_members` row (i.e. to have called `join` first), or performs the
+join implicitly if the room is not full — exact behavior is an implementation choice
+documented at the handler level, but the **server-side authorization check always
+happens before a token is minted.**
+
+Response `200 OK`:
+```json
+{
+  "token": "eyJhbGciOiJIUzI1NiJ9....(LiveKit JWT)....",
+  "livekit_ws_url": "wss://chat.example.com/livekit",
+  "expires_in": 60
+}
+```
+
+Errors: `403 forbidden`, `422 unprocessable_entity` (`code: "room_full"`).
+
+---
+
+## Settings
+
+### `GET /settings`
+
+Response `200 OK`:
+```json
+{
+  "theme": "dark",
+  "notification_prefs": { "sound_enabled": true },
+  "notification_preferences": {
+    "mentions_enabled": true,
+    "direct_messages_enabled": true,
+    "calls_enabled": true,
+    "delivery_mode": "all"
+  }
+}
+```
+
+### `PATCH /settings`
+
+Partial update.
+
+Request:
+```json
+{ "theme": "light" }
+```
+
+Response `200 OK`: full updated settings object (same shape as `GET /settings`).
+
+Errors: `400 validation_error` (unknown `theme` value).

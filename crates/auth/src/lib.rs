@@ -1,0 +1,234 @@
+//! Authentication business logic: register, login, refresh, logout.
+//!
+//! This crate owns the *rules* (password hashing, token issuance, session
+//! rotation); it knows nothing about HTTP. `services/api-server` maps these
+//! calls onto the `/api/v1/auth/*` routes described in `docs/api/rest-api.md`.
+
+use rusttalk_core::AppError;
+use rusttalk_database::repositories::{DeviceRepository, SessionRepository, UserRepository};
+use rusttalk_protocol::rest::auth::{AuthResponse, LoginRequest, RefreshRequest, RegisterRequest};
+use rusttalk_protocol::rest::user::UserDto;
+use rusttalk_security::{JwtKeys, jwt, password};
+use sqlx::PgPool;
+use time::{Duration, OffsetDateTime};
+
+const MIN_PASSWORD_LEN: usize = 8;
+
+fn validate_register(req: &RegisterRequest) -> Result<(), AppError> {
+    if req.username.trim().len() < 3 {
+        return Err(AppError::Validation(
+            "username must be at least 3 characters".into(),
+        ));
+    }
+    if !req
+        .username
+        .chars()
+        .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '.')
+    {
+        return Err(AppError::Validation(
+            "username may only contain letters, numbers, '_' and '.'".into(),
+        ));
+    }
+    if !req.email.contains('@') || req.email.len() < 3 {
+        return Err(AppError::Validation("email is invalid".into()));
+    }
+    if req.password.len() < MIN_PASSWORD_LEN {
+        return Err(AppError::Validation(format!(
+            "password must be at least {MIN_PASSWORD_LEN} characters"
+        )));
+    }
+    if req.display_name.trim().is_empty() {
+        return Err(AppError::Validation(
+            "display_name must not be empty".into(),
+        ));
+    }
+    Ok(())
+}
+
+pub async fn register(pool: &PgPool, req: RegisterRequest) -> Result<UserDto, AppError> {
+    validate_register(&req)?;
+
+    let users = UserRepository::new(pool);
+    if users
+        .find_by_username_or_email(&req.username)
+        .await?
+        .is_some()
+        || users.find_by_username_or_email(&req.email).await?.is_some()
+    {
+        return Err(AppError::Conflict(
+            "username or email is already registered".into(),
+        ));
+    }
+
+    let password_hash =
+        password::hash_password(&req.password).map_err(|e| AppError::Internal(Box::new(e)))?;
+
+    let user = users
+        .create(
+            rusttalk_common::new_id(),
+            req.username.trim(),
+            req.email.trim(),
+            &password_hash,
+            req.display_name.trim(),
+        )
+        .await?;
+
+    Ok(to_user_dto(user))
+}
+
+pub async fn login(
+    pool: &PgPool,
+    jwt_keys: &JwtKeys,
+    access_ttl: Duration,
+    refresh_ttl: Duration,
+    req: LoginRequest,
+    user_agent: Option<&str>,
+    ip_address: Option<&str>,
+) -> Result<AuthResponse, AppError> {
+    let users = UserRepository::new(pool);
+    let user = users
+        .find_by_username_or_email(&req.username_or_email)
+        .await?
+        .ok_or(AppError::Unauthorized)?;
+
+    if !user.is_active {
+        return Err(AppError::Unauthorized);
+    }
+
+    password::verify_password(&req.password, &user.password_hash)
+        .map_err(|_| AppError::Unauthorized)?;
+
+    let device_id = if let Some(device_name) = req.device_name.as_deref() {
+        let devices = DeviceRepository::new(pool);
+        let platform = req.platform.as_deref().unwrap_or("other");
+        let device = devices
+            .find_or_create(rusttalk_common::new_id(), user.id, device_name, platform)
+            .await?;
+        Some(device.id)
+    } else {
+        None
+    };
+
+    issue_session(
+        pool,
+        jwt_keys,
+        access_ttl,
+        refresh_ttl,
+        user.id,
+        device_id,
+        user_agent,
+        ip_address,
+    )
+    .await
+    .map(|(access_token, refresh_token, expires_in)| AuthResponse {
+        user: to_user_dto(user),
+        access_token,
+        refresh_token,
+        expires_in,
+    })
+}
+
+pub async fn refresh(
+    pool: &PgPool,
+    jwt_keys: &JwtKeys,
+    access_ttl: Duration,
+    refresh_ttl: Duration,
+    req: RefreshRequest,
+) -> Result<AuthResponse, AppError> {
+    let sessions = SessionRepository::new(pool);
+    let users = UserRepository::new(pool);
+
+    let incoming_hash = jwt::hash_refresh_token(&req.refresh_token);
+    let session = sessions
+        .find_active_by_refresh_hash(&incoming_hash)
+        .await?
+        .ok_or(AppError::Unauthorized)?;
+
+    let user = users
+        .find_by_id(session.user_id)
+        .await?
+        .ok_or(AppError::Unauthorized)?;
+    if !user.is_active {
+        return Err(AppError::Unauthorized);
+    }
+
+    let (access_token, jti) = jwt::create_access_token(jwt_keys, user.id, session.id, access_ttl)
+        .map_err(|e| AppError::Internal(Box::new(e)))?;
+    let new_refresh = jwt::generate_refresh_token();
+    let new_expires_at = OffsetDateTime::now_utc() + refresh_ttl;
+
+    sessions
+        .rotate(session.id, &new_refresh.hash, jti, new_expires_at)
+        .await?;
+
+    Ok(AuthResponse {
+        user: to_user_dto(user),
+        access_token,
+        refresh_token: new_refresh.plaintext,
+        expires_in: access_ttl.whole_seconds(),
+    })
+}
+
+pub async fn logout(pool: &PgPool, session_id: rusttalk_common::Id) -> Result<(), AppError> {
+    SessionRepository::new(pool).revoke(session_id).await?;
+    Ok(())
+}
+
+pub async fn current_user(
+    pool: &PgPool,
+    user_id: rusttalk_common::Id,
+) -> Result<UserDto, AppError> {
+    let user = UserRepository::new(pool)
+        .find_by_id(user_id)
+        .await?
+        .ok_or(AppError::NotFound)?;
+    Ok(to_user_dto(user))
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn issue_session(
+    pool: &PgPool,
+    jwt_keys: &JwtKeys,
+    access_ttl: Duration,
+    refresh_ttl: Duration,
+    user_id: rusttalk_common::Id,
+    device_id: Option<rusttalk_common::Id>,
+    user_agent: Option<&str>,
+    ip_address: Option<&str>,
+) -> Result<(String, String, i64), AppError> {
+    let sessions = SessionRepository::new(pool);
+    // The session id is generated client-side (not DB-assigned) specifically
+    // so the access token's `sid` claim can be minted in the same pass as the
+    // session row, with no placeholder-then-rotate round trip.
+    let session_id = rusttalk_common::new_id();
+
+    let (access_token, jti) = jwt::create_access_token(jwt_keys, user_id, session_id, access_ttl)
+        .map_err(|e| AppError::Internal(Box::new(e)))?;
+    let refresh = jwt::generate_refresh_token();
+    let expires_at = OffsetDateTime::now_utc() + refresh_ttl;
+
+    sessions
+        .create(
+            session_id,
+            user_id,
+            device_id,
+            &refresh.hash,
+            jti,
+            user_agent,
+            ip_address,
+            expires_at,
+        )
+        .await?;
+
+    Ok((access_token, refresh.plaintext, access_ttl.whole_seconds()))
+}
+
+fn to_user_dto(user: rusttalk_database::models::User) -> UserDto {
+    UserDto {
+        id: user.id,
+        username: user.username,
+        email: user.email,
+        display_name: user.display_name,
+        created_at: user.created_at,
+    }
+}

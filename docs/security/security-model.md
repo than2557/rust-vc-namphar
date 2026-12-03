@@ -1,0 +1,263 @@
+# RustTalk — Security Model
+
+This document describes RustTalk's security architecture as currently locked in: the
+transport, authentication, session, storage, and input-handling mechanisms the backend
+and client implement, and an explicit statement of what is and is not covered (notably,
+end-to-end encryption).
+
+## 1. Transport Security
+
+- **HTTPS for REST, WSS for WebSocket** — there is no unencrypted HTTP/WS path exposed
+  publicly in either deployment mode. Caddy terminates TLS for all externally reachable
+  HTTP(S)/WS(S) traffic (see `docs/architecture/deployment.md`).
+- **TLS 1.2 minimum, TLS 1.3 preferred.** Caddy (and, where it terminates TLS directly,
+  Coturn's TURNS listener) is configured to negotiate TLS 1.3 whenever both client and
+  server support it, and to refuse anything below TLS 1.2. This is a floor, not a target
+  — operators are expected to keep Caddy/Coturn versions current rather than pin to the
+  floor indefinitely.
+- **DTLS-SRTP for media.** All WebRTC audio — both P2P (1:1) and SFU-relayed (group
+  voice) — is encrypted and authenticated via the mandatory WebRTC DTLS-SRTP handshake
+  (see `docs/architecture/voice-architecture.md`). Coturn, acting purely as a TURN relay
+  when needed, forwards SRTP ciphertext without the ability to decrypt it; LiveKit
+  terminates and re-encrypts per-leg as part of normal SFU operation but still requires
+  DTLS-SRTP on every client leg — there is no plaintext-media code path anywhere in the
+  system.
+
+## 2. Password Storage
+
+- **Argon2id** is the only password hashing algorithm used, via a well-maintained Rust
+  implementation (the `argon2` crate), with parameters (memory cost, iteration count,
+  parallelism) chosen to target a deliberate per-hash cost on the server's expected
+  hardware and reviewed periodically as hardware costs change (Phase 6 "security review"
+  explicitly revisits these parameters, see `docs/roadmap.md`).
+- Passwords are never logged, never included in any error payload, and never
+  round-tripped to the client in any response.
+- The hash (not the password) is what is stored in `users.password_hash`; a password
+  change invalidates nothing else by itself, but the UI offers a "log out other
+  sessions" action (backed by `POST /auth/logout {"all_devices": true}`) which an
+  operator's UX should prompt alongside a successful password change.
+
+## 3. Token Model
+
+### 3.1 Access + refresh tokens
+
+- **Access tokens** are short-lived JWTs (minutes-scale lifetime — `expires_in` in the
+  `POST /auth/login`/`POST /auth/refresh` response, see `docs/api/rest-api.md`), signed
+  with a server-held secret (`JWT_ACCESS_SECRET`), carrying the minimum claims needed to
+  authorize a request (`user_id`, `session_id`, expiry) — never permissions/roles baked
+  into the token itself, since those can change between issuance and expiry and must
+  always be checked server-side at request time against current data (§7).
+- **Refresh tokens** are longer-lived, used solely to obtain new access tokens via
+  `POST /auth/refresh`, and are **rotated on every use**: each refresh both issues a new
+  refresh token and invalidates the one just presented (the corresponding
+  `user_sessions` row's hashed value is replaced). The server stores only a hash of the
+  refresh token (never the raw value) in `user_sessions.refresh_token_hash`, mirroring the
+  password-hashing posture — a database read alone cannot be used to impersonate a
+  session.
+- **Reuse detection.** Because refresh tokens are rotated, presenting an
+  already-rotated-away (i.e. previously used, now-stale) refresh token is treated as a
+  signal of possible token theft: the server revokes the entire session family tied to
+  that token lineage rather than merely rejecting the one request, and the legitimate
+  user is forced to re-authenticate. This bounds the blast radius of a leaked refresh
+  token to the window before its first reuse-driven rotation, rather than its full
+  nominal lifetime.
+- **Session revocation.** `user_sessions.revoked_at` provides explicit, queryable
+  revocation independent of expiry — `POST /auth/logout`, `DELETE /devices/{device_id}`,
+  and the reuse-detection path above all revoke by setting this column, and every
+  refresh/WS-auth check consults it (an unexpired-but-revoked token is rejected exactly
+  like an expired one).
+
+### 3.2 Secure local credential storage
+
+- The desktop client never stores the refresh token (or any long-lived credential) in
+  plain local storage, a plain file, or an unencrypted SQLite/IndexedDB store reachable
+  by the webview's own JS context.
+- Instead, the **Tauri Rust shell stores it in the operating system's native credential
+  store** — Windows Credential Manager on Windows, the Secret Service API (e.g.
+  GNOME Keyring/KWallet) on Linux — via Tauri's secure-storage plugin surface, exposed to
+  the frontend only as an opaque "get current token"/"clear credentials" command, never
+  as a raw value the JS layer persists itself.
+- The in-memory access token (short-lived, held only for the process's lifetime) is kept
+  in frontend memory (a Zustand store) and is acceptable to hold there precisely because
+  of its short expiry and because it is never the credential used to obtain a *new*
+  session — that property belongs only to the keychain-stored refresh token.
+
+## 4. WebSocket Authorization
+
+- A WebSocket connection is authenticated using the same JWT verification path as REST
+  (`crates/auth`), at connection time (see `docs/api/websocket-events.md` §1) — there is
+  no separate, weaker WS-specific auth mechanism.
+- Authorization is **re-checked per event**, not assumed from the fact that the socket is
+  authenticated: every inbound frame that references a `conversation_id`/`room_id`/
+  `call_id` is checked against the sender's actual membership/permissions for that
+  specific resource before the server relays or persists anything derived from it (see
+  `docs/api/websocket-events.md` §5). A compromised or buggy client cannot, for example,
+  cause the server to relay a `webrtc.offer` to a call it is not part of, or broadcast a
+  `message.typing` event into a conversation it has left.
+- Long-lived sockets are subject to the same token-expiry boundary as REST — an access
+  token expiring mid-connection results in the server rejecting further authorization
+  checks against it (driving the client to refresh and reconnect/re-auth, §1 of the WS
+  doc), rather than a socket being authenticated indefinitely once opened.
+
+## 5. Rate Limiting
+
+Rate limiting lives in `crates/security` as Axum middleware applied at two granularities:
+
+- **Per-IP**, primarily to blunt unauthenticated-endpoint abuse (`/auth/register`,
+  `/auth/login`) regardless of account targeting.
+- **Per-account**, primarily to bound the damage of a compromised or malicious client
+  against authenticated endpoints (message send rate, call-initiation rate, token-mint
+  rate on `/voice/rooms/{id}/token`) and to blunt credential-stuffing against a specific
+  account's login attempts even if distributed across many source IPs.
+
+Rate-limited responses use `429` with `code: "rate_limited"` (see
+`docs/api/rest-api.md`), including a `Retry-After`-style hint where practical so
+well-behaved clients can back off rather than hot-loop retries.
+
+## 6. Input Validation
+
+- All REST request bodies are deserialized into strongly typed Rust structs (`serde`)
+  with explicit validation (length bounds on text fields, format checks on
+  email/username, enum-constrained fields like `conversations.kind` or
+  `calls.status`) performed in `crates/security`'s validation helpers before any domain
+  logic runs — malformed or out-of-bounds input is rejected with `400 validation_error`
+  before it reaches `crates/messaging`/`crates/voice`/etc.
+- WebSocket payloads are validated against the same envelope and per-event-type schemas
+  (see `docs/api/websocket-events.md` §5) rather than trusted as opaque JSON.
+
+## 7. SQL Injection Prevention
+
+- **All database access goes through SQLx's compile-time-checked query macros**
+  (`sqlx::query!`, `sqlx::query_as!`) inside `crates/database`. These macros verify, at
+  `cargo build` time against the actual Postgres schema (via SQLx's offline/online query
+  metadata), that every query's SQL is syntactically valid and that its parameter and
+  result types match the schema — this is a stronger guarantee than "we remembered to
+  use parameterized queries," because a query that doesn't type-check simply fails to
+  compile.
+- **No other crate constructs raw SQL.** Domain crates (`messaging`, `voice`, `auth`,
+  administration logic) call repository functions exposed by `crates/database`; they
+  never interpolate user input into a query string themselves. This is enforced by
+  architecture/code-review convention (only `crates/database` depends on `sqlx`'s
+  query-building surface directly) rather than by a runtime check, and is explicitly
+  revisited in Phase 6's security review.
+- Combined with parameterized binding (which SQLx uses unconditionally — there is no
+  "unsafe string-concatenation" query path in the macro API at all), this removes
+  classic SQL injection as a realistic vulnerability class for this codebase rather than
+  merely mitigating it.
+
+## 8. File Upload Validation
+
+Message attachments (and avatar uploads) are validated before being persisted or served:
+
+- **Size caps** enforced both at the reverse-proxy layer (Caddy request body limits) and
+  application layer (a `413 payload_too_large` response, see
+  `docs/api/rest-api.md`), so an oversized upload is rejected cheaply rather than fully
+  buffered first.
+- **MIME/content sniffing**, not a trust of the client-supplied `Content-Type` or file
+  extension alone — the backend inspects actual file bytes (magic-number sniffing) to
+  confirm a file is what it claims to be before storing it or deriving
+  `message_attachments.mime_type`.
+- **Extension/MIME allow-listing** — only an explicit allow-list of attachment types
+  (common image, audio, video, and document types relevant to a chat product) is
+  accepted; arbitrary executable or script-like content types are rejected outright.
+- **Stored attachments are served from a non-executable path/content-disposition
+  posture** (served with `Content-Disposition` and MIME headers that prevent a browser/
+  webview from executing an uploaded file as script, and from a storage location/
+  filename scheme that does not preserve attacker-chosen paths), to close the common
+  "upload a disguised HTML/SVG/script file, then get a victim to open the direct URL"
+  class of attack.
+
+## 9. Server-Side Permission Checks
+
+- **No client-asserted role or permission claim is ever trusted.** Every action that
+  depends on a role/permission (editing/deleting another user's message, kicking a voice
+  room participant, changing server settings, assigning roles) is checked server-side
+  against the current `roles`/`role_permissions`/`member_roles` data
+  (`docs/database/erd.md` §5) at request time, inside `crates/security`'s permission-check
+  helpers, called from the relevant domain crate (`messaging`, `voice`, administration
+  logic) before the mutating operation executes.
+- This check happens identically regardless of transport: a REST handler and a
+  WebSocket-frame handler performing the "same" logical action (e.g. deleting a message)
+  both route through the same permission-check helper, so there is exactly one place
+  that decision is implemented, not one per transport.
+- JWT access tokens deliberately carry identity claims only (not permission claims) for
+  exactly this reason (§3.1) — a permission check always consults live database state,
+  so a permission revoked mid-session takes effect on the very next action, not only
+  after the holder's token happens to expire.
+
+## 10. Secret Management
+
+- All secrets — database credentials, `JWT_ACCESS_SECRET`/`JWT_REFRESH_SECRET`,
+  `LIVEKIT_API_KEY`/`LIVEKIT_API_SECRET`, `TURN_SHARED_SECRET` — are supplied via
+  **environment variables**, conventionally populated from a local **`.env` file** that
+  is **never committed to version control** (a `.gitignore` entry excludes `.env`; a
+  committed `.env.example` documents the required keys with placeholder/empty values,
+  per Phase 0 of the roadmap).
+- `crates/config` is the single place that reads these environment variables (§ see
+  `docs/architecture/system-design.md`); no other crate calls `std::env` directly, which
+  both prevents accidental secret leakage into logs scattered across the codebase and
+  makes it possible to audit "everything the process reads from the environment" in one
+  file.
+- Secrets are never logged. `tracing` subscriber setup in `crates/common` is configured
+  to avoid logging full request/response bodies for auth endpoints and to redact
+  Authorization headers in any HTTP access logging middleware.
+- The LiveKit API secret in particular never leaves the backend process boundary — it is
+  used only to *sign* short-lived tokens server-side (see
+  `docs/architecture/voice-architecture.md` §2.3); it is never serialized into any
+  response the client receives.
+- In Mode B (hosted/multi-tenant) deployments, secret management may be upgraded to a
+  dedicated secrets manager/vault product by the hosting operator; the application layer
+  is agnostic to this because it only ever reads resolved environment variables through
+  `crates/config`, regardless of what injected them.
+
+## 11. Explicitly Out of Scope: End-to-End Encryption
+
+**This version of RustTalk does not provide end-to-end encryption (E2EE).** This is a
+deliberate, stated scope boundary, not an oversight, and should not be assumed or implied
+by any marketing/UX copy without this caveat:
+
+- Message bodies, attachments, and call signaling metadata are encrypted **in transit**
+  (TLS/WSS, DTLS-SRTP for media) and are protected at rest only to the extent the
+  operator's Postgres/filesystem deployment is itself secured (disk encryption, access
+  controls, backup handling — operator responsibility, not something this
+  application-layer architecture provides).
+- **The server operator can access plaintext message content.** Anyone with legitimate
+  database access to a RustTalk deployment (the self-hosting operator, or the hosting
+  provider in Mode B) can, in principle, read message bodies stored in the `messages`
+  table. There is no client-side encryption layer that would prevent this. Call *audio*
+  itself is not persisted and is protected by DTLS-SRTP in transit regardless (the
+  operator's server is never in the P2P media path at all, and LiveKit — while operated
+  by the same party — does not record group-call audio by default in this
+  architecture), but **message content is not end-to-end encrypted** in this version.
+- **The data model and protocol are intentionally designed so E2EE can be added later
+  without a full redesign**, specifically:
+  - `devices.public_key` (see `docs/database/erd.md` §1) already exists as a
+    per-device key-material slot, unused today, so a future design does not need a
+    schema migration touching unrelated tables to introduce device key registration.
+  - The WebSocket envelope's `payload` field (§2 of `docs/api/websocket-events.md`) is an
+    opaque JSON object per event type — a future E2EE scheme could define an encrypted
+    payload variant for `message.created` (ciphertext + key-exchange metadata) without
+    changing the envelope shape, routing logic, or any other event type.
+  - `crates/messaging` already treats `messages.body` as an opaque string it persists and
+    relays, not a field it parses/transforms server-side (no server-side text processing
+    such as link unfurling is implied by the current design that would be defeated by
+    ciphertext) — so swapping "plaintext body" for "ciphertext body + per-recipient
+    wrapped keys" is additive to the storage shape, not a rearchitecture of how messages
+    flow through `crates/messaging`/`crates/signaling`.
+  - The separation between REST (message creation, a natural place to deliver
+    sender-encrypted ciphertext) and WebSocket (fan-out, a natural place to relay that
+    ciphertext opaquely) already matches the shape a real E2EE design would want.
+- Until such a design is built and documented, **no component of RustTalk should be
+  described to end users as end-to-end encrypted.**
+
+## 12. No Custom Cryptography
+
+RustTalk does not implement, and must not in future phases introduce, any custom-designed
+cryptographic primitive, mode, or protocol. Every cryptographic mechanism used — TLS,
+DTLS-SRTP, Argon2id, JWT signing — is provided by established, widely reviewed libraries
+and standards, used according to their documented, conventional usage patterns. Any
+future work (including a prospective E2EE design per §11) is expected to be built on
+existing, vetted primitives and protocols (e.g. standard AEAD ciphers, established
+key-exchange/ratchet constructions) rather than inventing new cryptographic schemes —
+this is a standing architectural constraint, consistent with the "no silently replaced
+locked decisions" posture in `docs/architecture/decisions.md`.

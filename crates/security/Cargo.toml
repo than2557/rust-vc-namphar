@@ -1,0 +1,16 @@
+[package]
+name = "rusttalk-security"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+argon2 = "0.6.0"
+base64 = "0.23.1"
+hex = "0.4.3"
+jsonwebtoken = { version = "12.0.0", features = ["rust_crypto"] }
+rand = "0.10.4"
+serde = { version = "1.0.229", features = ["derive"] }
+sha2 = "0.11.3"
+thiserror = "2.0.21"
+time = { version = "0.3.55", features = ["serde"] }
+uuid = { version = "1.29.3", features = ["v4", "serde"] }

@@ -1,0 +1,24 @@
+# LiveKit SFU configuration for self-hosted RustTalk group voice rooms.
+# API keys are injected via the LIVEKIT_KEYS environment variable in
+# docker-compose.yml, not hardcoded here.
+
+port: 7880
+rtc:
+  tcp_port: 7881
+  port_range_start: 50000
+  port_range_end: 50100
+  use_external_ip: true
+
+room:
+  # Hard cap matches the product spec: group voice rooms support at most
+  # 20 participants. LiveKit also enforces this per-room via the
+  # max_participants field passed at room-creation time by the backend.
+  max_participants: 20
+  empty_timeout: 300
+  departure_timeout: 20
+
+logging:
+  level: info
+
+turn:
+  enabled: false # Coturn is run as a separate, dedicated service instead.

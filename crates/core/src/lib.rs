@@ -1,0 +1,63 @@
+//! Shared backend wiring: the unified application error type and the
+//! `AppState` handed to every Axum handler. Kept deliberately decoupled from
+//! `axum` itself (that mapping lives in `services/api-server`) so this crate
+//! stays usable from anything that composes the backend, not just HTTP.
+
+use std::sync::Arc;
+
+use rusttalk_config::AppConfig;
+use rusttalk_database::DatabaseError;
+use rusttalk_security::SecurityError;
+use sqlx::PgPool;
+
+#[derive(Debug, thiserror::Error)]
+pub enum AppError {
+    #[error("resource not found")]
+    NotFound,
+    #[error("conflict: {0}")]
+    Conflict(String),
+    #[error("unauthorized")]
+    Unauthorized,
+    #[error("invalid request: {0}")]
+    Validation(String),
+    #[error("internal error")]
+    Internal(#[source] Box<dyn std::error::Error + Send + Sync>),
+}
+
+impl From<DatabaseError> for AppError {
+    fn from(err: DatabaseError) -> Self {
+        match err {
+            DatabaseError::Query(inner) => inner.into(),
+            other => AppError::Internal(Box::new(other)),
+        }
+    }
+}
+
+impl From<sqlx::Error> for AppError {
+    fn from(err: sqlx::Error) -> Self {
+        match &err {
+            sqlx::Error::RowNotFound => AppError::NotFound,
+            sqlx::Error::Database(db_err) if db_err.is_unique_violation() => {
+                AppError::Conflict("a resource with this value already exists".to_string())
+            }
+            _ => AppError::Internal(Box::new(err)),
+        }
+    }
+}
+
+impl From<SecurityError> for AppError {
+    fn from(err: SecurityError) -> Self {
+        match err {
+            SecurityError::Password(_) => AppError::Unauthorized,
+            SecurityError::Token(_) => AppError::Unauthorized,
+        }
+    }
+}
+
+/// Shared state injected into every Axum handler via `State<AppState>`.
+#[derive(Clone)]
+pub struct AppState {
+    pub pool: PgPool,
+    pub jwt_keys: rusttalk_security::JwtKeys,
+    pub config: Arc<AppConfig>,
+}
