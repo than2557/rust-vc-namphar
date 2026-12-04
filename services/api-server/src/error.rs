@@ -1,8 +1,8 @@
 use axum::Json;
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
-use rusttalk_core::AppError;
-use rusttalk_protocol::rest::ErrorResponse;
+use namphar_vc_core::AppError;
+use namphar_vc_protocol::rest::ErrorResponse;
 
 /// Maps the backend's transport-agnostic `AppError` onto HTTP status codes
 /// and the project's consistent `{"error": {"code", "message"}}` body.

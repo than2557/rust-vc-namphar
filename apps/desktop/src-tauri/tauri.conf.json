@@ -1,8 +1,8 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "RustTalk",
+  "productName": "Namphar VC",
   "version": "0.1.0",
-  "identifier": "com.rusttalk.desktop",
+  "identifier": "com.namphar-vc.desktop",
   "build": {
     "beforeDevCommand": "npm run dev",
     "beforeBuildCommand": "npm run build",
@@ -13,7 +13,7 @@
     "windows": [
       {
         "label": "main",
-        "title": "RustTalk",
+        "title": "Namphar VC",
         "width": 1200,
         "height": 800,
         "minWidth": 800,

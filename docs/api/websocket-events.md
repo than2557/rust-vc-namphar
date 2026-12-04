@@ -1,4 +1,4 @@
-# RustTalk — WebSocket Protocol Reference
+# Namphar VC — WebSocket Protocol Reference
 
 The WebSocket gateway is served at **`wss://<host>/ws`** (proxied by Caddy to
 `api-server`, see `docs/architecture/deployment.md`). It is the real-time transport for
@@ -71,7 +71,7 @@ be introduced without breaking older clients mid-rollout.
 | Messaging | `message.created`, `message.updated`, `message.deleted`, `message.delivered`, `message.read`, `message.typing` |
 | Calls | `call.incoming`, `call.accepted`, `call.rejected`, `call.ended` |
 | WebRTC Signaling | `webrtc.offer`, `webrtc.answer`, `webrtc.ice_candidate` |
-| Voice Rooms | `voice.room.created`, `voice.room.joined`, `voice.room.left`, `voice.member.updated` |
+| Voice Channels | `voice.channel.created`, `voice.channel.deleted`, `voice.channel.member_joined`, `voice.channel.member_left`, `voice.channel.member_updated` |
 
 ## 4. Event Reference
 
@@ -322,24 +322,39 @@ never inspects or modifies these beyond routing by `call_id`).
 }
 ```
 
-### 4.6 Voice Rooms
+### 4.6 Voice Channels
 
-#### `voice.room.created` (server → client)
+Unlike every other group broadcast in this catalogue (which fans out to the members of
+the specific `conversation_id`/`room_id` the event concerns), every event in this section
+is broadcast to **all members of the owning `server`**, not only the channel's current
+occupants — this is what lets a member see a channel's live member list before joining
+it (`docs/architecture/voice-architecture.md` §2.5). `room_id` here carries the voice
+channel's id, consistent with how the field is already reused for 1:1 `call_id` in §4.4.
+
+#### `voice.channel.created` / `voice.channel.deleted` (server → client)
 
 ```json
 {
-  "event_type": "voice.room.created",
+  "event_type": "voice.channel.created",
   "room_id": "018f4000-...",
   "sender_id": "018f1e3a-...",
-  "payload": { "name": "standup", "server_id": "018f1000-..." }
+  "payload": { "name": "standup", "server_id": "018f1000-...", "max_participants": 20 }
+}
+```
+```json
+{
+  "event_type": "voice.channel.deleted",
+  "room_id": "018f4000-...",
+  "sender_id": "018f1e3a-...",
+  "payload": { "server_id": "018f1000-..." }
 }
 ```
 
-#### `voice.room.joined` / `voice.room.left` (server → client)
+#### `voice.channel.member_joined` / `voice.channel.member_left` (server → client)
 
 ```json
 {
-  "event_type": "voice.room.joined",
+  "event_type": "voice.channel.member_joined",
   "room_id": "018f4000-...",
   "sender_id": "018f1e3d-...",
   "payload": { "user_id": "018f1e3d-...", "member_count": 5 }
@@ -347,21 +362,21 @@ never inspects or modifies these beyond routing by `call_id`).
 ```
 ```json
 {
-  "event_type": "voice.room.left",
+  "event_type": "voice.channel.member_left",
   "room_id": "018f4000-...",
   "sender_id": "018f1e3d-...",
   "payload": { "user_id": "018f1e3d-...", "member_count": 4 }
 }
 ```
 
-#### `voice.member.updated` (server → client)
+#### `voice.channel.member_updated` (server → client)
 
 Mute state changes, speaking-state changes (from LiveKit active-speaker events relayed
 through the backend), connection-quality changes.
 
 ```json
 {
-  "event_type": "voice.member.updated",
+  "event_type": "voice.channel.member_updated",
   "room_id": "018f4000-...",
   "sender_id": "018f1e3d-...",
   "payload": {
@@ -401,10 +416,11 @@ events are explicitly designed to be **safe to resend**:
   user_id) DO UPDATE` on `message_receipts` (see `docs/database/erd.md` §2); resending the
   same receipt is a no-op state-wise, and at most re-emits the same derived
   `message.read`/`message.delivered` broadcast.
-- `voice.room.joined` triggered by a retried `POST /voice/rooms/{room_id}/join` — the
-  underlying REST call is itself idempotent per `(room_id, user_id)` (a second join while
-  already a member returns the existing membership rather than erroring or double-joining
-  against the 20-participant cap).
+- `voice.channel.member_joined` triggered by a retried
+  `POST /voice/channels/{channel_id}/join` — the underlying REST call is itself
+  idempotent per `(channel_id, user_id)` (a second join while already a member returns
+  the existing membership rather than erroring or double-joining against the
+  20-participant cap).
 - `webrtc.ice_candidate` — ICE candidate gathering is naturally tolerant of duplicate or
   out-of-order candidates (this is part of the ICE spec's own design), so at-least-once
   delivery of this event type requires no additional backend-side de-duplication.

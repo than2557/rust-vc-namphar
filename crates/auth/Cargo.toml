@@ -1,14 +1,14 @@
 [package]
-name = "rusttalk-auth"
+name = "namphar-vc-auth"
 version = "0.1.0"
 edition = "2024"
 
 [dependencies]
-rusttalk-common = { version = "0.1.0", path = "../common" }
-rusttalk-core = { version = "0.1.0", path = "../core" }
-rusttalk-database = { version = "0.1.0", path = "../database" }
-rusttalk-protocol = { version = "0.1.0", path = "../protocol" }
-rusttalk-security = { version = "0.1.0", path = "../security" }
+namphar-vc-common = { version = "0.1.0", path = "../common" }
+namphar-vc-core = { version = "0.1.0", path = "../core" }
+namphar-vc-database = { version = "0.1.0", path = "../database" }
+namphar-vc-protocol = { version = "0.1.0", path = "../protocol" }
+namphar-vc-security = { version = "0.1.0", path = "../security" }
 serde = { version = "1.0.229", features = ["derive"] }
 sqlx = { version = "0.9.1", default-features = false, features = ["postgres", "runtime-tokio", "tls-rustls", "uuid", "time"] }
 thiserror = "2.0.21"

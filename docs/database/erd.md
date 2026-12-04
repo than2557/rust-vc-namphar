@@ -1,6 +1,6 @@
-# RustTalk — Database Entity-Relationship Design
+# Namphar VC — Database Entity-Relationship Design
 
-PostgreSQL is RustTalk's single system of record, accessed exclusively through
+PostgreSQL is Namphar VC's single system of record, accessed exclusively through
 compile-time-checked SQLx queries in `crates/database` (see
 `docs/security/security-model.md` for why this matters for SQL-injection prevention).
 
@@ -14,7 +14,7 @@ compile-time-checked SQLx queries in `crates/database` (see
   should be reversible/auditable rather than destroyed outright: `users`, `messages`,
   `conversations`, `servers`. Hard deletion (real `DELETE`) is used for ephemeral or
   purely derivative rows where there is no product reason to retain a tombstone:
-  `user_sessions`, `devices`, `message_reactions`, `voice_room_members`,
+  `user_sessions`, `devices`, `message_reactions`, `voice_channel_members`,
   `call_participants`, `notifications`.
 - **Every table has `created_at TIMESTAMPTZ NOT NULL DEFAULT now()`**; tables whose rows
   are mutated post-creation also carry `updated_at TIMESTAMPTZ NOT NULL DEFAULT now()`
@@ -204,26 +204,26 @@ Notes:
 
 ```mermaid
 erDiagram
-    users ||--o{ voice_rooms : "creates"
-    voice_rooms ||--o{ voice_room_members : "has"
-    users ||--o{ voice_room_members : "joins"
+    servers ||--o{ voice_channels : "owns"
+    voice_channels ||--o{ voice_channel_members : "has"
+    users ||--o{ voice_channel_members : "joins"
     users ||--o{ calls : "initiates"
     calls ||--o{ call_participants : "has"
     users ||--o{ call_participants : "participates"
 
-    voice_rooms {
+    voice_channels {
         uuid id PK
-        uuid server_id FK "null for an ad-hoc room outside a server"
+        uuid server_id FK "NOT NULL - persistent channels always belong to a server"
         text name
-        uuid created_by FK
+        uuid created_by FK "the server owner who created it"
         int max_participants "locked default: 20"
         text sfu_room_name "LiveKit room identifier"
-        timestamptz closed_at "null while active"
+        timestamptz closed_at "null unless the owner deleted the channel"
         timestamptz created_at
     }
 
-    voice_room_members {
-        uuid room_id PK_FK
+    voice_channel_members {
+        uuid channel_id PK_FK
         uuid user_id PK_FK
         boolean is_muted
         boolean is_speaking "last known, best-effort, from SFU events"
@@ -251,21 +251,32 @@ erDiagram
 
 Notes:
 
-- `voice_rooms.max_participants` defaults to and is capped at **20** at the application
+- **Design note (Phase 4):** this table was previously named `voice_rooms`, with a
+  nullable `server_id` and auto-close-on-empty semantics (an ad-hoc, any-user-creates-it
+  meeting-room model). It is now `voice_channels`: a **persistent**, TS3/Discord-style
+  voice channel that always belongs to a `server` (`server_id` is `NOT NULL`) and is
+  **never** deleted just because its member count reaches zero — see
+  `docs/architecture/voice-architecture.md` §2.1 and `docs/roadmap.md` Phase 4 for the
+  full rationale. `closed_at` now means "the owner explicitly deleted this channel," not
+  "everyone left."
+- A `voice_channel_members` row is deleted (not soft-deleted) when a user leaves — unlike
+  the channel itself, per-join membership has no retention requirement.
+- `voice_channels.max_participants` defaults to and is capped at **20** at the application
   layer (`crates/voice`); the column exists (rather than a hardcoded constant) so a future
-  per-deployment or per-room-tier override is possible without a schema change, while the
-  default remains the locked spec value.
-- `voice_rooms.sfu_room_name` is the LiveKit-side room identifier the backend's
-  `SfuAdapter` implementation created/addresses — kept distinct from the RustTalk `id` so
+  per-deployment or per-channel-tier override is possible without a schema change, while
+  the default remains the locked spec value.
+- `voice_channels.sfu_room_name` is the LiveKit-side room identifier the backend's
+  `SfuAdapter` implementation created/addresses — kept distinct from the Namphar VC `id` so
   the SFU-facing naming can evolve (or be namespaced per tenant in Mode B) independently
   of the primary key.
-- `calls` models 1:1 calls distinctly from `voice_rooms`/group voice — `call_participants`
+- `calls` models 1:1 calls distinctly from `voice_channels`/group voice — `call_participants`
   is really a 2-row join table per call (caller + callee) kept symmetric with
-  `voice_room_members`'s shape for consistency, and to give room for a future "escalate a
-  1:1 call into a group room" feature to reuse the same participant-tracking pattern.
-- Indexes: `voice_room_members(room_id)`, `voice_room_members(user_id)`,
-  `calls(caller_id)`, `calls(callee_id)`, `calls(status)` (for "any active call for this
-  user" checks before allowing a new call to be placed).
+  `voice_channel_members`'s shape for consistency, and to give room for a future "escalate
+  a 1:1 call into a group channel" feature to reuse the same participant-tracking pattern.
+- Indexes: `voice_channel_members(channel_id)`, `voice_channel_members(user_id)`,
+  `voice_channels(server_id)` (list a server's channels), `calls(caller_id)`,
+  `calls(callee_id)`, `calls(status)` (for "any active call for this user" checks before
+  allowing a new call to be placed).
 
 ## 4. Domain: Notifications
 
@@ -365,7 +376,7 @@ erDiagram
 Notes:
 
 - `servers` is the tenant/community unit referenced by `conversations.server_id` and
-  `voice_rooms.server_id` in the domains above, and is the unit of **tenant isolation**
+  `voice_channels.server_id` in the domains above, and is the unit of **tenant isolation**
   for Mode B hosted deployments (see `docs/architecture/deployment.md`, §2.2): every
   tenant-scoped query is filtered by the caller's authorized `server_id` set.
 - `permissions` is a small, mostly-static lookup table of permission codes (seeded by
@@ -389,7 +400,7 @@ Notes:
 ```mermaid
 erDiagram
     servers ||--o{ conversations : "scopes (nullable)"
-    servers ||--o{ voice_rooms : "scopes (nullable)"
+    servers ||--o{ voice_channels : "owns (required)"
     conversations ||--o{ messages : "contains"
     users ||--o{ conversations : "creates"
     users ||--o{ calls : "initiates/receives"
@@ -397,10 +408,12 @@ erDiagram
     users ||--o{ server_members : "belongs to"
 ```
 
-A `conversation` or `voice_room` may exist either scoped to a `server` (a community's
-text/voice channel) or unscoped (a plain direct message / ad-hoc call between two users
-who share no server) — `server_id` is nullable on both tables to support this, which is
-why §2 and §3's diagrams show that foreign key as optional.
+A `conversation` may exist either scoped to a `server` (a community's text channel) or
+unscoped (a plain direct message between two users who share no server) —
+`conversations.server_id` is nullable to support this. `voice_channels.server_id`, by
+contrast, is **required**: a persistent voice channel only ever exists as part of a
+server's channel list (see §3's design note) — there is no unscoped/ad-hoc voice channel
+in this model, unlike the still-unscoped 1:1 `calls`.
 
 ## 7. Soft-Deletion Summary
 
@@ -410,8 +423,9 @@ why §2 and §3's diagrams show that foreign key as optional.
 | `conversations` | Soft (`deleted_at`) | Allow "leave/archive" semantics and moderation undo |
 | `messages` | Soft (`deleted_at`) | Tombstone rendering, edit/delete audit trail, moderation review |
 | `servers` | Soft (`deleted_at`) | Allow recovery window before permanent purge job |
+| `voice_channels` | Soft (`closed_at`) | Owner-deleted channels keep a recovery window / audit trail, consistent with `conversations`; **not** set merely because the channel emptied out (see §3) |
 | `user_sessions` | Hard delete on cleanup job; `revoked_at` for logical revocation | Expired/old sessions are pure noise once well past expiry |
-| `devices`, `message_reactions`, `message_attachments`, `voice_room_members`, `call_participants`, `notifications` | Hard delete | No product requirement to retain a tombstone; these are derivative/ephemeral records |
+| `devices`, `message_reactions`, `message_attachments`, `voice_channel_members`, `call_participants`, `notifications` | Hard delete | No product requirement to retain a tombstone; these are derivative/ephemeral records |
 
 A scheduled cleanup job (owned by `services/api-server`'s background-task set) is
 responsible for eventually hard-deleting soft-deleted rows past a retention window, and

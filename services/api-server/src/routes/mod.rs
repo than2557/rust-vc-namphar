@@ -7,7 +7,7 @@ pub mod ws;
 
 use axum::Router;
 use axum::routing::{get, post};
-use rusttalk_core::AppState;
+use namphar_vc_core::AppState;
 use tower_http::cors::CorsLayer;
 use tower_http::trace::TraceLayer;
 

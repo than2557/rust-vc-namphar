@@ -2,7 +2,7 @@
 //! columns needed by Phase 1 (auth) are modeled so far; later phases add
 //! models for messaging, voice and administration as those features land.
 
-use rusttalk_common::Id;
+use namphar_vc_common::Id;
 use time::OffsetDateTime;
 
 #[derive(Debug, Clone, sqlx::FromRow)]

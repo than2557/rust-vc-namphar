@@ -1,6 +1,6 @@
-# RustTalk
+# Namphar VC
 
-RustTalk is a self-hosted and cloud-hostable desktop chat and voice platform
+Namphar VC is a self-hosted and cloud-hostable desktop chat and voice platform
 for Windows and Linux, inspired by Discord, Element and Telegram. The desktop
 client is built with Tauri 2 + React/TypeScript; the backend is a Rust/Axum
 modular monolith backed by PostgreSQL.
@@ -77,7 +77,7 @@ docs/                 Architecture, API, database, security and roadmap docs
 4. Run the API server:
 
    ```powershell
-   cargo run -p rusttalk-api-server
+   cargo run -p namphar-vc-api-server
    ```
 
    `GET http://localhost:8080/health` should report `{"status":"ok"}`.
@@ -102,7 +102,7 @@ cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace
 
 # Database integration tests (needs DATABASE_URL pointed at a migrated DB)
-cargo test -p rusttalk-database --test repositories
+cargo test -p namphar-vc-database --test repositories
 
 # Frontend
 cd apps/desktop

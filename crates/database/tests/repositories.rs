@@ -5,16 +5,18 @@
 //! docker run --rm -d -p 5555:5432 -e POSTGRES_USER=rusttalk -e POSTGRES_PASSWORD=devpass -e POSTGRES_DB=rusttalk postgres:16-alpine
 //! $env:DATABASE_URL = "postgres://rusttalk:devpass@localhost:5555/rusttalk"
 //! sqlx migrate run --source migrations
-//! cargo test -p rusttalk-database --test repositories
+//! cargo test -p namphar-vc-database --test repositories
 //! ```
 
-use rusttalk_database::repositories::{DeviceRepository, SessionRepository, UserRepository};
+use namphar_vc_database::repositories::{DeviceRepository, SessionRepository, UserRepository};
 use time::{Duration, OffsetDateTime};
 
 async fn pool() -> sqlx::PgPool {
     let url = std::env::var("DATABASE_URL")
         .expect("DATABASE_URL must be set to run database integration tests");
-    rusttalk_database::create_pool(&url).await.expect("connect")
+    namphar_vc_database::create_pool(&url)
+        .await
+        .expect("connect")
 }
 
 #[tokio::test]
@@ -22,7 +24,7 @@ async fn user_register_and_lookup_roundtrip() {
     let pool = pool().await;
     let repo = UserRepository::new(&pool);
 
-    let id = rusttalk_common::new_id();
+    let id = namphar_vc_common::new_id();
     let suffix = id.simple().to_string();
     let username = format!("tester_{suffix}");
     let email = format!("tester_{suffix}@example.com");
@@ -66,11 +68,11 @@ async fn duplicate_username_is_rejected_by_unique_index() {
     let pool = pool().await;
     let repo = UserRepository::new(&pool);
 
-    let suffix = rusttalk_common::new_id().simple().to_string();
+    let suffix = namphar_vc_common::new_id().simple().to_string();
     let username = format!("dup_{suffix}");
 
     repo.create(
-        rusttalk_common::new_id(),
+        namphar_vc_common::new_id(),
         &username,
         &format!("{username}@example.com"),
         "hash",
@@ -81,7 +83,7 @@ async fn duplicate_username_is_rejected_by_unique_index() {
 
     let second = repo
         .create(
-            rusttalk_common::new_id(),
+            namphar_vc_common::new_id(),
             &username,
             &format!("{username}-2@example.com"),
             "hash",
@@ -101,10 +103,10 @@ async fn device_find_or_create_is_idempotent() {
     let users = UserRepository::new(&pool);
     let devices = DeviceRepository::new(&pool);
 
-    let suffix = rusttalk_common::new_id().simple().to_string();
+    let suffix = namphar_vc_common::new_id().simple().to_string();
     let user = users
         .create(
-            rusttalk_common::new_id(),
+            namphar_vc_common::new_id(),
             &format!("device_owner_{suffix}"),
             &format!("device_owner_{suffix}@example.com"),
             "hash",
@@ -114,12 +116,12 @@ async fn device_find_or_create_is_idempotent() {
         .expect("create user");
 
     let first = devices
-        .find_or_create(rusttalk_common::new_id(), user.id, "My Laptop", "windows")
+        .find_or_create(namphar_vc_common::new_id(), user.id, "My Laptop", "windows")
         .await
         .expect("create device");
 
     let second = devices
-        .find_or_create(rusttalk_common::new_id(), user.id, "My Laptop", "windows")
+        .find_or_create(namphar_vc_common::new_id(), user.id, "My Laptop", "windows")
         .await
         .expect("find existing device");
 
@@ -135,10 +137,10 @@ async fn session_lifecycle_create_rotate_revoke() {
     let users = UserRepository::new(&pool);
     let sessions = SessionRepository::new(&pool);
 
-    let suffix = rusttalk_common::new_id().simple().to_string();
+    let suffix = namphar_vc_common::new_id().simple().to_string();
     let user = users
         .create(
-            rusttalk_common::new_id(),
+            namphar_vc_common::new_id(),
             &format!("session_user_{suffix}"),
             &format!("session_user_{suffix}@example.com"),
             "hash",
@@ -147,7 +149,7 @@ async fn session_lifecycle_create_rotate_revoke() {
         .await
         .expect("create user");
 
-    let session_id = rusttalk_common::new_id();
+    let session_id = namphar_vc_common::new_id();
     let expires_at = OffsetDateTime::now_utc() + Duration::days(30);
     let hash_v1 = format!("refresh-hash-v1-{suffix}");
     let hash_v2 = format!("refresh-hash-v2-{suffix}");
@@ -157,7 +159,7 @@ async fn session_lifecycle_create_rotate_revoke() {
             user.id,
             None,
             &hash_v1,
-            rusttalk_common::new_id(),
+            namphar_vc_common::new_id(),
             Some("integration-test"),
             Some("127.0.0.1"),
             expires_at,
@@ -177,7 +179,7 @@ async fn session_lifecycle_create_rotate_revoke() {
         .rotate(
             session_id,
             &hash_v2,
-            rusttalk_common::new_id(),
+            namphar_vc_common::new_id(),
             OffsetDateTime::now_utc() + Duration::days(30),
         )
         .await

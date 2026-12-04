@@ -22,7 +22,7 @@ export function LoginForm({ onSwitchToRegister }: { onSwitchToRegister: () => vo
 
   return (
     <form onSubmit={handleSubmit} className="flex w-full max-w-sm flex-col gap-4">
-      <h1 className="text-2xl font-semibold text-neutral-50">Log in to RustTalk</h1>
+      <h1 className="text-2xl font-semibold text-neutral-50">Log in to Namphar VC</h1>
 
       <label className="flex flex-col gap-1 text-sm text-neutral-300">
         Username or email

@@ -5,9 +5,9 @@
 
 use std::sync::Arc;
 
-use rusttalk_config::AppConfig;
-use rusttalk_database::DatabaseError;
-use rusttalk_security::SecurityError;
+use namphar_vc_config::AppConfig;
+use namphar_vc_database::DatabaseError;
+use namphar_vc_security::SecurityError;
 use sqlx::PgPool;
 
 #[derive(Debug, thiserror::Error)]
@@ -66,7 +66,7 @@ impl From<SecurityError> for AppError {
 #[derive(Clone)]
 pub struct AppState {
     pub pool: PgPool,
-    pub jwt_keys: rusttalk_security::JwtKeys,
+    pub jwt_keys: namphar_vc_security::JwtKeys,
     pub config: Arc<AppConfig>,
-    pub connections: Arc<rusttalk_signaling::ConnectionRegistry>,
+    pub connections: Arc<namphar_vc_signaling::ConnectionRegistry>,
 }

@@ -11,12 +11,14 @@
 //! attachments, reactions, edit/delete, and search are Phase 5 work
 //! (`docs/roadmap.md`).
 
-use rusttalk_common::Id;
-use rusttalk_common::pagination::{Cursor, Page, clamp_page_size};
-use rusttalk_core::AppError;
-use rusttalk_database::repositories::{ConversationRepository, MessageRepository, UserRepository};
-use rusttalk_protocol::rest::conversation::{ConversationDto, ConversationMemberDto};
-use rusttalk_protocol::rest::message::MessageDto;
+use namphar_vc_common::Id;
+use namphar_vc_common::pagination::{Cursor, Page, clamp_page_size};
+use namphar_vc_core::AppError;
+use namphar_vc_database::repositories::{
+    ConversationRepository, MessageRepository, UserRepository,
+};
+use namphar_vc_protocol::rest::conversation::{ConversationDto, ConversationMemberDto};
+use namphar_vc_protocol::rest::message::MessageDto;
 use sqlx::PgPool;
 use time::OffsetDateTime;
 
@@ -50,7 +52,7 @@ pub async fn create_direct_conversation(
         None => {
             let created = conversations
                 .create_direct(
-                    rusttalk_common::new_id(),
+                    namphar_vc_common::new_id(),
                     requester_id,
                     [requester_id, other_user_id],
                 )
@@ -112,7 +114,12 @@ pub async fn send_message(
     }
 
     let message = MessageRepository::new(pool)
-        .create(rusttalk_common::new_id(), conversation_id, sender_id, body)
+        .create(
+            namphar_vc_common::new_id(),
+            conversation_id,
+            sender_id,
+            body,
+        )
         .await?;
 
     let recipients = conversations
@@ -250,7 +257,9 @@ pub async fn catch_up(
     Ok((rows.into_iter().map(to_message_dto).collect(), truncated))
 }
 
-fn to_conversation_dto(summary: rusttalk_database::models::ConversationSummary) -> ConversationDto {
+fn to_conversation_dto(
+    summary: namphar_vc_database::models::ConversationSummary,
+) -> ConversationDto {
     let other_user = match (
         summary.other_user_id,
         summary.other_username,
@@ -276,7 +285,7 @@ fn to_conversation_dto(summary: rusttalk_database::models::ConversationSummary) 
     }
 }
 
-fn to_message_dto(message: rusttalk_database::models::Message) -> MessageDto {
+fn to_message_dto(message: namphar_vc_database::models::Message) -> MessageDto {
     MessageDto {
         id: message.id,
         conversation_id: message.conversation_id,

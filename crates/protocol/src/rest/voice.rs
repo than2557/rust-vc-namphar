@@ -1,4 +1,4 @@
-use rusttalk_common::Id;
+use namphar_vc_common::Id;
 use serde::{Deserialize, Serialize};
 use time::OffsetDateTime;
 

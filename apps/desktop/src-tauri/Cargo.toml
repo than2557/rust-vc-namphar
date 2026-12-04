@@ -1,5 +1,5 @@
 [package]
-name = "rusttalk-desktop"
+name = "namphar-vc-desktop"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

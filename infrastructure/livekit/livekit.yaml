@@ -1,4 +1,4 @@
-# LiveKit SFU configuration for self-hosted RustTalk group voice rooms.
+# LiveKit SFU configuration for self-hosted Namphar VC group voice rooms.
 # API keys are injected via the LIVEKIT_KEYS environment variable in
 # docker-compose.yml, not hardcoded here.
 

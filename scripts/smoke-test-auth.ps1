@@ -3,12 +3,12 @@
 .SYNOPSIS
     Exercises the Phase 1 auth flow (register, duplicate rejection, login,
     /me, refresh rotation, old-token rejection, logout, post-logout
-    rejection) against a running rusttalk-api-server, and fails loudly if
+    rejection) against a running namphar-vc-api-server, and fails loudly if
     any step doesn't behave as expected.
 
 .EXAMPLE
     # In one terminal:
-    cargo run -p rusttalk-api-server
+    cargo run -p namphar-vc-api-server
 
     # In another:
     ./scripts/smoke-test-auth.ps1

@@ -24,7 +24,7 @@ export function RegisterForm({ onSwitchToLogin }: { onSwitchToLogin: () => void 
 
   return (
     <form onSubmit={handleSubmit} className="flex w-full max-w-sm flex-col gap-4">
-      <h1 className="text-2xl font-semibold text-neutral-50">Create your RustTalk account</h1>
+      <h1 className="text-2xl font-semibold text-neutral-50">Create your Namphar VC account</h1>
 
       <label className="flex flex-col gap-1 text-sm text-neutral-300">
         Display name

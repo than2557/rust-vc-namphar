@@ -1,11 +1,11 @@
 [package]
-name = "rusttalk-signaling"
+name = "namphar-vc-signaling"
 version = "0.1.0"
 edition = "2024"
 
 [dependencies]
-rusttalk-common = { version = "0.1.0", path = "../common" }
-rusttalk-protocol = { version = "0.1.0", path = "../protocol" }
+namphar-vc-common = { version = "0.1.0", path = "../common" }
+namphar-vc-protocol = { version = "0.1.0", path = "../protocol" }
 thiserror = "2.0.21"
 tokio = { version = "1.54.1", features = ["sync"] }
 

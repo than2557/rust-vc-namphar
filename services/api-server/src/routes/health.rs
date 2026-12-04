@@ -1,7 +1,7 @@
 use axum::Json;
 use axum::extract::State;
 use axum::http::StatusCode;
-use rusttalk_core::AppState;
+use namphar_vc_core::AppState;
 use serde_json::{Value, json};
 
 /// `GET /health` — liveness/readiness probe. Verifies the database pool can

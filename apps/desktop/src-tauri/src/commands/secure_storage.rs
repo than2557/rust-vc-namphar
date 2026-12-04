@@ -5,7 +5,7 @@
 
 use keyring::Entry;
 
-const SERVICE: &str = "com.rusttalk.desktop";
+const SERVICE: &str = "com.namphar-vc.desktop";
 
 fn entry_for(key: &str) -> Result<Entry, String> {
     Entry::new(SERVICE, key).map_err(|e| e.to_string())

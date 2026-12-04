@@ -1,5 +1,5 @@
 //! The `/ws` gateway: authenticates an incoming WebSocket connection,
-//! registers it with `rusttalk_signaling::ConnectionRegistry`, replays any
+//! registers it with `namphar_vc_signaling::ConnectionRegistry`, replays any
 //! missed events on reconnect, and dispatches inbound frames (typing,
 //! delivery/read receipts, WebRTC signaling relay) per
 //! `docs/api/websocket-events.md`.
@@ -19,9 +19,9 @@ use axum::extract::{Query, State};
 use axum::response::Response;
 use futures_util::stream::SplitSink;
 use futures_util::{SinkExt, StreamExt};
-use rusttalk_common::Id;
-use rusttalk_core::AppState;
-use rusttalk_protocol::ws::{Envelope, EventType};
+use namphar_vc_common::Id;
+use namphar_vc_core::AppState;
+use namphar_vc_protocol::ws::{Envelope, EventType};
 use serde::Deserialize;
 use serde_json::json;
 use time::OffsetDateTime;
@@ -57,27 +57,26 @@ pub async fn ws_handler(
 async fn handle_socket(socket: WebSocket, state: AppState, query: WsConnectQuery) {
     let (mut sink, mut stream) = socket.split();
 
-    let claims =
-        match query.token.as_deref().and_then(|token| {
-            rusttalk_security::jwt::verify_access_token(&state.jwt_keys, token).ok()
-        }) {
-            Some(claims) => claims,
-            None => {
-                // Per docs/api/websocket-events.md §1: never silently drop an
-                // unauthenticated socket — always explain why, then close.
-                let error = Envelope::new(
-                    EventType::ConnectionError,
-                    None,
-                    json!({
-                        "code": "unauthenticated",
-                        "message": "missing, invalid, or expired access token",
-                    }),
-                );
-                let _ = send_envelope(&mut sink, &error).await;
-                let _ = sink.close().await;
-                return;
-            }
-        };
+    let claims = match query.token.as_deref().and_then(|token| {
+        namphar_vc_security::jwt::verify_access_token(&state.jwt_keys, token).ok()
+    }) {
+        Some(claims) => claims,
+        None => {
+            // Per docs/api/websocket-events.md §1: never silently drop an
+            // unauthenticated socket — always explain why, then close.
+            let error = Envelope::new(
+                EventType::ConnectionError,
+                None,
+                json!({
+                    "code": "unauthenticated",
+                    "message": "missing, invalid, or expired access token",
+                }),
+            );
+            let _ = send_envelope(&mut sink, &error).await;
+            let _ = sink.close().await;
+            return;
+        }
+    };
     let user_id = claims.sub;
 
     let (connection_id, mut outbound_rx) = state.connections.register(user_id).await;
@@ -147,7 +146,7 @@ async fn replay_catch_up(
     since: OffsetDateTime,
     sink: &mut SplitSink<WebSocket, Message>,
 ) {
-    match rusttalk_messaging::catch_up(&state.pool, user_id, since, CATCH_UP_LIMIT).await {
+    match namphar_vc_messaging::catch_up(&state.pool, user_id, since, CATCH_UP_LIMIT).await {
         Ok((messages, truncated)) => {
             for message in messages {
                 let envelope = Envelope::new(
@@ -159,7 +158,7 @@ async fn replay_catch_up(
                         "body": message.body,
                         "is_edited": message.is_edited,
                         "attachments": [],
-                        "created_at": rusttalk_protocol::rfc3339(message.created_at),
+                        "created_at": namphar_vc_protocol::rfc3339(message.created_at),
                     }),
                 )
                 .with_conversation(message.conversation_id);
@@ -204,11 +203,12 @@ async fn handle_typing(state: &AppState, user_id: Id, envelope: Envelope) {
     let Some(conversation_id) = envelope.conversation_id else {
         return;
     };
-    let Ok(true) = rusttalk_messaging::is_member(&state.pool, conversation_id, user_id).await
+    let Ok(true) = namphar_vc_messaging::is_member(&state.pool, conversation_id, user_id).await
     else {
         return;
     };
-    let Ok(member_ids) = rusttalk_messaging::member_ids(&state.pool, conversation_id).await else {
+    let Ok(member_ids) = namphar_vc_messaging::member_ids(&state.pool, conversation_id).await
+    else {
         return;
     };
     let recipients: Vec<Id> = member_ids.into_iter().filter(|id| *id != user_id).collect();
@@ -241,7 +241,8 @@ async fn handle_webrtc_relay(state: &AppState, user_id: Id, envelope: Envelope) 
         return;
     }
 
-    let Some(recipient) = rusttalk_voice::relay_target(&state.pool, call_id, user_id).await else {
+    let Some(recipient) = namphar_vc_voice::relay_target(&state.pool, call_id, user_id).await
+    else {
         return;
     };
 
@@ -261,7 +262,7 @@ async fn handle_receipt(state: &AppState, user_id: Id, envelope: Envelope, statu
     };
 
     let Ok(outcome) =
-        rusttalk_messaging::mark_receipt(&state.pool, message_id, user_id, status).await
+        namphar_vc_messaging::mark_receipt(&state.pool, message_id, user_id, status).await
     else {
         return;
     };

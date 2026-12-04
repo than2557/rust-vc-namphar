@@ -1,6 +1,6 @@
-# RustTalk — Deployment Architecture
+# Namphar VC — Deployment Architecture
 
-RustTalk is designed to be deployed in exactly two supported modes. Both modes run the
+Namphar VC is designed to be deployed in exactly two supported modes. Both modes run the
 **same container images** (`api-server`, plus the standard LiveKit/Coturn/Caddy/Postgres
 images); what differs is orchestration scope, configuration, and (for Mode B) tenant
 isolation concerns. Nothing in the desktop client or backend hardcodes which mode it is
@@ -20,7 +20,7 @@ of the roadmap.
 ```mermaid
 flowchart TB
     subgraph Internet
-        DesktopClient["RustTalk Desktop Client\n(Tauri app, any machine)"]
+        DesktopClient["Namphar VC Desktop Client\n(Tauri app, any machine)"]
     end
 
     subgraph Host["Single Docker host (docker compose)"]
@@ -115,7 +115,7 @@ differently.
 
 ### 2.1 Intent
 
-A provider runs RustTalk's backend stack on behalf of many independent customers
+A provider runs Namphar VC's backend stack on behalf of many independent customers
 ("tenants" — each tenant corresponds to one or more `servers` rows, see
 `docs/database/erd.md`), each of whom may not operate any infrastructure themselves. The
 same desktop client binary distributed to Mode A operators' users is used here — it is
@@ -235,7 +235,7 @@ chat.example.com {
     }
 
     # LiveKit signaling passthrough (LiveKit's own WS/HTTP protocol,
-    # not RustTalk's event envelope). RTC media (UDP/TCP) is NOT routed
+    # not Namphar VC's event envelope). RTC media (UDP/TCP) is NOT routed
     # through Caddy — clients connect to LiveKit's published RTC ports
     # directly, since WebSocket-style reverse proxying is not applicable
     # to raw SRTP media.

@@ -1,4 +1,4 @@
-use rusttalk_common::Id;
+use namphar_vc_common::Id;
 use sqlx::PgPool;
 use time::OffsetDateTime;
 

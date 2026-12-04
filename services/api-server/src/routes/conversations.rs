@@ -1,12 +1,12 @@
 use axum::Json;
 use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
-use rusttalk_common::Id;
-use rusttalk_core::{AppError, AppState};
-use rusttalk_protocol::rest::conversation::{ConversationDto, CreateConversationRequest};
-use rusttalk_protocol::rest::message::{CreateMessageRequest, MessageDto, MessageHistoryQuery};
-use rusttalk_protocol::rest::{DataResponse, PagedResponse};
-use rusttalk_protocol::ws::{Envelope, EventType};
+use namphar_vc_common::Id;
+use namphar_vc_core::{AppError, AppState};
+use namphar_vc_protocol::rest::conversation::{ConversationDto, CreateConversationRequest};
+use namphar_vc_protocol::rest::message::{CreateMessageRequest, MessageDto, MessageHistoryQuery};
+use namphar_vc_protocol::rest::{DataResponse, PagedResponse};
+use namphar_vc_protocol::ws::{Envelope, EventType};
 use serde_json::json;
 
 use crate::error::ApiError;
@@ -16,7 +16,7 @@ pub async fn list_conversations(
     State(state): State<AppState>,
     user: AuthUser,
 ) -> Result<Json<DataResponse<ConversationDto>>, ApiError> {
-    let data = rusttalk_messaging::list_conversations(&state.pool, user.user_id).await?;
+    let data = namphar_vc_messaging::list_conversations(&state.pool, user.user_id).await?;
     Ok(Json(DataResponse { data }))
 }
 
@@ -40,7 +40,7 @@ pub async fn create_conversation(
         .into());
     }
 
-    let (dto, is_new) = rusttalk_messaging::create_direct_conversation(
+    let (dto, is_new) = namphar_vc_messaging::create_direct_conversation(
         &state.pool,
         user.user_id,
         body.member_ids[0],
@@ -60,7 +60,7 @@ pub async fn list_messages(
     Path(conversation_id): Path<Id>,
     Query(query): Query<MessageHistoryQuery>,
 ) -> Result<Json<PagedResponse<MessageDto>>, ApiError> {
-    let page = rusttalk_messaging::list_messages(
+    let page = namphar_vc_messaging::list_messages(
         &state.pool,
         conversation_id,
         user.user_id,
@@ -81,7 +81,7 @@ pub async fn send_message(
     Json(body): Json<CreateMessageRequest>,
 ) -> Result<(StatusCode, Json<MessageDto>), ApiError> {
     let (message, recipients) =
-        rusttalk_messaging::send_message(&state.pool, conversation_id, user.user_id, &body.body)
+        namphar_vc_messaging::send_message(&state.pool, conversation_id, user.user_id, &body.body)
             .await?;
 
     let envelope = Envelope::new(
@@ -93,7 +93,7 @@ pub async fn send_message(
             "body": message.body,
             "is_edited": message.is_edited,
             "attachments": [],
-            "created_at": rusttalk_protocol::rfc3339(message.created_at),
+            "created_at": namphar_vc_protocol::rfc3339(message.created_at),
         }),
     )
     .with_conversation(conversation_id);
