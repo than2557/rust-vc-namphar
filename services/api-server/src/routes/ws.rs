@@ -1,12 +1,16 @@
 //! The `/ws` gateway: authenticates an incoming WebSocket connection,
 //! registers it with `rusttalk_signaling::ConnectionRegistry`, replays any
 //! missed events on reconnect, and dispatches inbound frames (typing,
-//! delivery/read receipts) per `docs/api/websocket-events.md`.
+//! delivery/read receipts, WebRTC signaling relay) per
+//! `docs/api/websocket-events.md`.
 //!
-//! Live message fan-out for `message.created` happens from the REST message
-//! handler (`routes/conversations.rs`) right after persisting — see
-//! `docs/architecture/system-design.md` §3: the write path is REST, the
-//! real-time push is WebSocket-only.
+//! Live message fan-out for `message.created`, and all call lifecycle
+//! events (`call.incoming`/`accepted`/`rejected`/`ended`), happen from their
+//! respective REST handlers (`routes/conversations.rs`, `routes/voice.rs`)
+//! right after persisting — see `docs/architecture/system-design.md` §3: the
+//! write path is REST, the real-time push is WebSocket-only. The one
+//! exception is `webrtc.offer`/`webrtc.answer`/`webrtc.ice_candidate`, which
+//! are purely WS-native (no REST equivalent) and are relayed directly here.
 
 use std::time::Duration;
 
@@ -29,6 +33,10 @@ const READ_IDLE_TIMEOUT: Duration = Duration::from_millis(HEARTBEAT_INTERVAL_MS 
 /// event-by-event before the server tells it to fall back to REST catch-up
 /// instead (`docs/api/websocket-events.md` §7.4).
 const CATCH_UP_LIMIT: u32 = 200;
+/// Bound on `webrtc.*` payloads (`docs/api/websocket-events.md` §5: "the
+/// signaling channel [must not be] abused as a generic data channel"). SDP
+/// blobs and ICE candidate strings are both well under this in practice.
+const WEBRTC_PAYLOAD_MAX_BYTES: usize = 64 * 1024;
 
 #[derive(Debug, Deserialize)]
 pub struct WsConnectQuery {
@@ -183,6 +191,9 @@ async fn handle_inbound(state: &AppState, user_id: Id, envelope: Envelope) {
         EventType::MessageTyping => handle_typing(state, user_id, envelope).await,
         EventType::MessageDelivered => handle_receipt(state, user_id, envelope, "delivered").await,
         EventType::MessageRead => handle_receipt(state, user_id, envelope, "read").await,
+        EventType::WebrtcOffer | EventType::WebrtcAnswer | EventType::WebrtcIceCandidate => {
+            handle_webrtc_relay(state, user_id, envelope).await
+        }
         other => {
             tracing::debug!(event_type = ?other, "ignoring inbound event type not yet implemented");
         }
@@ -205,6 +216,38 @@ async fn handle_typing(state: &AppState, user_id: Id, envelope: Envelope) {
     let outbound = Envelope::new(EventType::MessageTyping, Some(user_id), envelope.payload)
         .with_conversation(conversation_id);
     state.connections.send_to_users(&recipients, outbound).await;
+}
+
+/// Relays an opaque `webrtc.offer`/`webrtc.answer`/`webrtc.ice_candidate`
+/// frame to the other participant of `call_id` (carried in the envelope's
+/// `room_id`, per `docs/api/websocket-events.md` §4.5), after re-checking
+/// authorization per-event rather than trusting the connection alone (§5).
+/// The backend never inspects `sdp`/`candidate` beyond this size check.
+async fn handle_webrtc_relay(state: &AppState, user_id: Id, envelope: Envelope) {
+    let Some(call_id) = envelope.room_id else {
+        return;
+    };
+
+    if envelope.payload.to_string().len() > WEBRTC_PAYLOAD_MAX_BYTES {
+        let error = Envelope::new(
+            EventType::ConnectionError,
+            None,
+            json!({
+                "code": "payload_too_large",
+                "message": "webrtc signaling payload exceeds the size limit",
+            }),
+        );
+        state.connections.send_to_user(user_id, error).await;
+        return;
+    }
+
+    let Some(recipient) = rusttalk_voice::relay_target(&state.pool, call_id, user_id).await else {
+        return;
+    };
+
+    let outbound =
+        Envelope::new(envelope.event_type, Some(user_id), envelope.payload).with_room(call_id);
+    state.connections.send_to_user(recipient, outbound).await;
 }
 
 async fn handle_receipt(state: &AppState, user_id: Id, envelope: Envelope, status: &'static str) {

@@ -68,7 +68,12 @@ export class RealtimeClient {
     });
   }
 
-  send(frame: { event_type: string; conversation_id?: string; payload: unknown }): void {
+  send(frame: {
+    event_type: string;
+    conversation_id?: string;
+    room_id?: string;
+    payload: unknown;
+  }): void {
     if (this.socket?.readyState !== WebSocket.OPEN) {
       return;
     }
@@ -78,6 +83,7 @@ export class RealtimeClient {
       sender_id: null,
       timestamp: new Date().toISOString(),
       conversation_id: frame.conversation_id,
+      room_id: frame.room_id,
       payload: frame.payload,
     };
     this.socket.send(JSON.stringify(envelope));

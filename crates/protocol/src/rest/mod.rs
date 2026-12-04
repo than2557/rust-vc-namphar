@@ -3,6 +3,7 @@ pub mod conversation;
 pub mod error;
 pub mod message;
 pub mod user;
+pub mod voice;
 
 pub use error::{ErrorBody, ErrorResponse};
 

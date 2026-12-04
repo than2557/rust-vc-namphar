@@ -3782,6 +3782,7 @@ dependencies = [
  "rusttalk-protocol",
  "rusttalk-security",
  "rusttalk-signaling",
+ "rusttalk-voice",
  "serde",
  "serde_json",
  "sqlx",
@@ -3929,7 +3930,19 @@ dependencies = [
 name = "rusttalk-voice"
 version = "0.1.0"
 dependencies = [
+ "base64 0.23.1",
+ "hmac",
+ "rusttalk-common",
+ "rusttalk-config",
+ "rusttalk-core",
+ "rusttalk-database",
+ "rusttalk-protocol",
+ "sha1 0.11.0",
+ "sqlx",
  "thiserror 2.0.21",
+ "time",
+ "tokio",
+ "tracing",
 ]
 
 [[package]]

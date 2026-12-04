@@ -1,5 +1,7 @@
 import { useEffect, useRef, useState } from "react";
+import { CallOverlay } from "../call/CallOverlay";
 import { useAuthStore } from "../../stores/authStore";
+import { useCallStore } from "../../stores/callStore";
 import { useChatStore } from "../../stores/chatStore";
 import { MessageThread } from "./MessageThread";
 
@@ -26,6 +28,7 @@ export function ChatScreen() {
 
   const connectRealtime = useChatStore((s) => s.connectRealtime);
   const disconnectRealtime = useChatStore((s) => s.disconnectRealtime);
+  const realtimeClient = useChatStore((s) => s.realtime);
   const loadConversations = useChatStore((s) => s.loadConversations);
   const openConversation = useChatStore((s) => s.openConversation);
   const loadOlderMessages = useChatStore((s) => s.loadOlderMessages);
@@ -33,6 +36,13 @@ export function ChatScreen() {
   const startDirectConversation = useChatStore((s) => s.startDirectConversation);
   const sendTyping = useChatStore((s) => s.sendTyping);
   const markRead = useChatStore((s) => s.markRead);
+
+  const callPhase = useCallStore((s) => s.phase);
+
+  function startCall(calleeId: string, calleeDisplayName: string) {
+    if (!accessToken) return;
+    void useCallStore.getState().startCall(accessToken, calleeId, calleeDisplayName);
+  }
 
   const [draft, setDraft] = useState("");
   const [newChatUsername, setNewChatUsername] = useState("");
@@ -47,6 +57,11 @@ export function ChatScreen() {
     return () => disconnectRealtime();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [accessToken]);
+
+  useEffect(() => {
+    if (!realtimeClient) return;
+    return realtimeClient.onEvent((envelope) => useCallStore.getState().handleEnvelope(envelope));
+  }, [realtimeClient]);
 
   const activeMessages = activeConversationId ? (messagesByConversation[activeConversationId] ?? []) : [];
   const activeConversation = conversations.find((c) => c.id === activeConversationId) ?? null;
@@ -99,6 +114,7 @@ export function ChatScreen() {
 
   return (
     <div className="flex h-screen bg-neutral-950 text-neutral-100">
+      <CallOverlay />
       <aside className="flex w-72 flex-col border-r border-neutral-800">
         <div className="flex items-center justify-between border-b border-neutral-800 px-4 py-3">
           <div>
@@ -177,8 +193,22 @@ export function ChatScreen() {
       <main className="flex flex-1 flex-col">
         {activeConversation ? (
           <>
-            <div className="border-b border-neutral-800 px-4 py-3">
+            <div className="flex items-center justify-between border-b border-neutral-800 px-4 py-3">
               <p className="text-sm font-semibold">{formatConversationLabel(activeConversation)}</p>
+              {activeConversation.other_user && (
+                <button
+                  onClick={() => {
+                    const other = activeConversation.other_user;
+                    if (other && callPhase === "idle") {
+                      void startCall(other.id, other.display_name);
+                    }
+                  }}
+                  disabled={callPhase !== "idle"}
+                  className="rounded-md border border-neutral-700 px-3 py-1 text-xs hover:bg-neutral-900 disabled:opacity-50"
+                >
+                  Call
+                </button>
+              )}
             </div>
             <MessageThread
               messages={activeMessages}

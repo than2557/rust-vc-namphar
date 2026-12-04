@@ -34,6 +34,9 @@ impl IntoResponse for ApiError {
                 "validation_error",
                 self.0.to_string(),
             ),
+            AppError::UnprocessableEntity(code, message) => {
+                (StatusCode::UNPROCESSABLE_ENTITY, *code, message.clone())
+            }
             AppError::Internal(err) => {
                 tracing::error!(error = %err, "internal error");
                 (

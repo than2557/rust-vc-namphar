@@ -6,6 +6,7 @@ import type {
   PagedResponse,
   PublicUserDto,
 } from "../types/messaging";
+import type { CallDto, IceServersResponse } from "../types/voice";
 import { getApiBaseUrl } from "./serverConfig";
 
 export class ApiError extends Error {
@@ -131,5 +132,40 @@ export function sendMessage(
     method: "POST",
     headers: { Authorization: `Bearer ${accessToken}` },
     body: JSON.stringify({ body }),
+  });
+}
+
+export function placeCall(accessToken: string, calleeId: string): Promise<CallDto> {
+  return request<CallDto>("/voice/calls", {
+    method: "POST",
+    headers: { Authorization: `Bearer ${accessToken}` },
+    body: JSON.stringify({ callee_id: calleeId }),
+  });
+}
+
+export function acceptCall(accessToken: string, callId: string): Promise<CallDto> {
+  return request<CallDto>(`/voice/calls/${callId}/accept`, {
+    method: "POST",
+    headers: { Authorization: `Bearer ${accessToken}` },
+  });
+}
+
+export function rejectCall(accessToken: string, callId: string): Promise<CallDto> {
+  return request<CallDto>(`/voice/calls/${callId}/reject`, {
+    method: "POST",
+    headers: { Authorization: `Bearer ${accessToken}` },
+  });
+}
+
+export function endCall(accessToken: string, callId: string): Promise<CallDto> {
+  return request<CallDto>(`/voice/calls/${callId}/end`, {
+    method: "POST",
+    headers: { Authorization: `Bearer ${accessToken}` },
+  });
+}
+
+export function getIceServers(accessToken: string): Promise<IceServersResponse> {
+  return request<IceServersResponse>("/voice/ice-servers", {
+    headers: { Authorization: `Bearer ${accessToken}` },
   });
 }

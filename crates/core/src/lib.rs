@@ -22,6 +22,12 @@ pub enum AppError {
     Forbidden,
     #[error("invalid request: {0}")]
     Validation(String),
+    /// A well-formed request that is semantically invalid, with a stable
+    /// machine-readable code distinct from `Validation`'s fixed
+    /// `"validation_error"` code (e.g. `"already_in_call"` —
+    /// `docs/api/rest-api.md` §Voice).
+    #[error("unprocessable: {1}")]
+    UnprocessableEntity(&'static str, String),
     #[error("internal error")]
     Internal(#[source] Box<dyn std::error::Error + Send + Sync>),
 }
