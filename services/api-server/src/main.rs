@@ -31,6 +31,23 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let jwt_keys = JwtKeys::from_secret(config.jwt_secret.as_bytes())
         .map_err(|_| "JWT_SECRET must not be empty")?;
 
+    let sfu: Arc<dyn namphar_vc_voice::SfuAdapter> = match (
+        &config.livekit_url,
+        &config.livekit_api_key,
+        &config.livekit_api_secret,
+    ) {
+        (Some(url), Some(key), Some(secret)) => {
+            Arc::new(namphar_vc_voice::LiveKitAdapter::new(url, key, secret))
+        }
+        _ => {
+            tracing::warn!(
+                "LIVEKIT_URL/LIVEKIT_API_KEY/LIVEKIT_API_SECRET not fully configured — \
+                     voice-channel routes will report an error until they are set"
+            );
+            Arc::new(namphar_vc_voice::UnconfiguredSfuAdapter)
+        }
+    };
+
     let state = AppState {
         pool,
         jwt_keys,
@@ -38,7 +55,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         connections: Arc::new(namphar_vc_signaling::ConnectionRegistry::new()),
     };
 
-    let app = routes::build_router(state);
+    let app = routes::build_router(state, sfu);
 
     let listener = tokio::net::TcpListener::bind(&bind_address).await?;
     tracing::info!(address = %bind_address, "namphar-vc-api-server listening");

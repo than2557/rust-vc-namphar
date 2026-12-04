@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n                INSERT INTO conversation_members (conversation_id, user_id, role)\n                VALUES ($1, $2, 'member')\n                ",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "76d72e8dc55450880557d1f7a2e7f8a4128552dc88a4400aab45dd3392ccdfca"
+}

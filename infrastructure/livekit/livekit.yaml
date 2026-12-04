@@ -5,8 +5,14 @@
 port: 7880
 rtc:
   tcp_port: 7881
-  port_range_start: 50000
-  port_range_end: 50100
+  # Windows reserves 50000-50059 for its own dynamic port allocation
+  # (`netsh interface ipv4 show excludedportrange protocol=udp`), which
+  # collides with the conventional 50000-50100 LiveKit RTC range and makes
+  # Docker Desktop refuse to publish it on a Windows dev host — mirrors the
+  # same class of fix already applied to Coturn's port range (see
+  # infrastructure/coturn/turnserver.conf).
+  port_range_start: 56000
+  port_range_end: 56100
   use_external_ip: true
 
 room:

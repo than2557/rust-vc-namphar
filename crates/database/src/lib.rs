@@ -1,8 +1,9 @@
 //! Connection pooling, migrations and repositories for PostgreSQL via SQLx.
 //!
 //! Queries are compile-time checked against the schema in `../../migrations`
-//! (see `crates/database/.sqlx` for the offline query cache that lets this
-//! crate build without a live database).
+//! (see the workspace-root `.sqlx` — generated via `cargo sqlx prepare
+//! --workspace` — for the offline query cache that lets every crate using
+//! `sqlx::query!`/`query_as!` build without a live database).
 
 pub mod models;
 pub mod repositories;

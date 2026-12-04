@@ -193,6 +193,9 @@ async fn handle_inbound(state: &AppState, user_id: Id, envelope: Envelope) {
         EventType::WebrtcOffer | EventType::WebrtcAnswer | EventType::WebrtcIceCandidate => {
             handle_webrtc_relay(state, user_id, envelope).await
         }
+        EventType::VoiceChannelMemberUpdated => {
+            handle_voice_member_update(state, user_id, envelope).await
+        }
         other => {
             tracing::debug!(event_type = ?other, "ignoring inbound event type not yet implemented");
         }
@@ -249,6 +252,54 @@ async fn handle_webrtc_relay(state: &AppState, user_id: Id, envelope: Envelope) 
     let outbound =
         Envelope::new(envelope.event_type, Some(user_id), envelope.payload).with_room(call_id);
     state.connections.send_to_user(recipient, outbound).await;
+}
+
+/// Client-reported mute/speaking-state change for a voice channel the
+/// sender is currently in — WS-native like `message.typing` and the
+/// `webrtc.*` relay, since there's no REST endpoint for this ephemeral state
+/// (`docs/api/websocket-events.md` §4.6). Broadcast to every member of the
+/// owning server, not just the channel's occupants, same as
+/// `member_joined`/`member_left`.
+async fn handle_voice_member_update(state: &AppState, user_id: Id, envelope: Envelope) {
+    let Some(channel_id) = envelope.room_id else {
+        return;
+    };
+    let is_muted = envelope.payload.get("is_muted").and_then(|v| v.as_bool());
+    let is_speaking = envelope
+        .payload
+        .get("is_speaking")
+        .and_then(|v| v.as_bool());
+    if is_muted.is_none() && is_speaking.is_none() {
+        return;
+    }
+
+    let Ok(Some((member, server_id))) = namphar_vc_voice::update_member_state(
+        &state.pool,
+        channel_id,
+        user_id,
+        is_muted,
+        is_speaking,
+    )
+    .await
+    else {
+        return;
+    };
+
+    let Ok(member_ids) = namphar_vc_voice::server_member_ids(&state.pool, server_id).await else {
+        return;
+    };
+
+    let outbound = Envelope::new(
+        EventType::VoiceChannelMemberUpdated,
+        Some(user_id),
+        json!({
+            "user_id": member.user_id,
+            "is_muted": member.is_muted,
+            "is_speaking": member.is_speaking,
+        }),
+    )
+    .with_room(channel_id);
+    state.connections.send_to_users(&member_ids, outbound).await;
 }
 
 async fn handle_receipt(state: &AppState, user_id: Id, envelope: Envelope, status: &'static str) {

@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n                UPDATE call_participants SET joined_at = now()\n                WHERE call_id = $1 AND user_id = $2 AND joined_at IS NULL\n                ",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "f5eec0e1fbd6ff8f9580e8a426f4bf28b68176df3d5f60bca37dec1e0dfb1184"
+}

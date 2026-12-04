@@ -6,7 +6,15 @@ import type {
   PagedResponse,
   PublicUserDto,
 } from "../types/messaging";
-import type { CallDto, IceServersResponse } from "../types/voice";
+import type {
+  CallDto,
+  ChannelCreatedDto,
+  ChannelTokenResponse,
+  IceServersResponse,
+  JoinChannelResponse,
+  ServerDto,
+  ServerWithChannelsDto,
+} from "../types/voice";
 import { getApiBaseUrl } from "./serverConfig";
 
 export class ApiError extends Error {
@@ -167,5 +175,92 @@ export function endCall(accessToken: string, callId: string): Promise<CallDto> {
 export function getIceServers(accessToken: string): Promise<IceServersResponse> {
   return request<IceServersResponse>("/voice/ice-servers", {
     headers: { Authorization: `Bearer ${accessToken}` },
+  });
+}
+
+// --- Phase 4: servers + persistent voice channels ---
+
+export function listServers(accessToken: string): Promise<DataResponse<ServerDto>> {
+  return request<DataResponse<ServerDto>>("/servers", {
+    headers: { Authorization: `Bearer ${accessToken}` },
+  });
+}
+
+export function createServer(accessToken: string, name: string): Promise<ServerDto> {
+  return request<ServerDto>("/servers", {
+    method: "POST",
+    headers: { Authorization: `Bearer ${accessToken}` },
+    body: JSON.stringify({ name }),
+  });
+}
+
+export function joinServer(accessToken: string, serverId: string): Promise<void> {
+  return request<void>(`/servers/${serverId}/join`, {
+    method: "POST",
+    headers: { Authorization: `Bearer ${accessToken}` },
+  });
+}
+
+export function getServer(accessToken: string, serverId: string): Promise<ServerWithChannelsDto> {
+  return request<ServerWithChannelsDto>(`/servers/${serverId}`, {
+    headers: { Authorization: `Bearer ${accessToken}` },
+  });
+}
+
+export function createChannel(
+  accessToken: string,
+  serverId: string,
+  name: string,
+): Promise<ChannelCreatedDto> {
+  return request<ChannelCreatedDto>(`/servers/${serverId}/channels`, {
+    method: "POST",
+    headers: { Authorization: `Bearer ${accessToken}` },
+    body: JSON.stringify({ name }),
+  });
+}
+
+export function deleteChannel(accessToken: string, channelId: string): Promise<void> {
+  return request<void>(`/voice/channels/${channelId}`, {
+    method: "DELETE",
+    headers: { Authorization: `Bearer ${accessToken}` },
+  });
+}
+
+export function joinChannel(
+  accessToken: string,
+  channelId: string,
+): Promise<JoinChannelResponse> {
+  return request<JoinChannelResponse>(`/voice/channels/${channelId}/join`, {
+    method: "POST",
+    headers: { Authorization: `Bearer ${accessToken}` },
+  });
+}
+
+export function leaveChannel(accessToken: string, channelId: string): Promise<void> {
+  return request<void>(`/voice/channels/${channelId}/leave`, {
+    method: "POST",
+    headers: { Authorization: `Bearer ${accessToken}` },
+  });
+}
+
+export function mintChannelToken(
+  accessToken: string,
+  channelId: string,
+): Promise<ChannelTokenResponse> {
+  return request<ChannelTokenResponse>(`/voice/channels/${channelId}/token`, {
+    method: "POST",
+    headers: { Authorization: `Bearer ${accessToken}` },
+  });
+}
+
+export function kickParticipant(
+  accessToken: string,
+  channelId: string,
+  userId: string,
+): Promise<void> {
+  return request<void>(`/voice/channels/${channelId}/kick`, {
+    method: "POST",
+    headers: { Authorization: `Bearer ${accessToken}` },
+    body: JSON.stringify({ user_id: userId }),
   });
 }

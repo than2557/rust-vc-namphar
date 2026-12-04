@@ -5,14 +5,41 @@ pub mod users;
 pub mod voice;
 pub mod ws;
 
+use std::sync::Arc;
+
 use axum::Router;
+use axum::extract::FromRef;
 use axum::routing::{get, post};
 use namphar_vc_core::AppState;
+use namphar_vc_voice::SfuAdapter;
 use tower_http::cors::CorsLayer;
 use tower_http::trace::TraceLayer;
 
-pub fn build_router(state: AppState) -> Router {
+/// The composed router state: `AppState` plus the Phase 4 SFU adapter.
+/// Kept separate from `AppState` itself (rather than adding a field there)
+/// so `crates/core` never needs to depend on `crates/voice` — see
+/// `services/api-server/src/extractors.rs`'s doc comment on `AuthUser`.
+#[derive(Clone)]
+pub struct ApiState {
+    pub app: AppState,
+    pub sfu: Arc<dyn SfuAdapter>,
+}
+
+impl FromRef<ApiState> for AppState {
+    fn from_ref(state: &ApiState) -> Self {
+        state.app.clone()
+    }
+}
+
+impl FromRef<ApiState> for Arc<dyn SfuAdapter> {
+    fn from_ref(state: &ApiState) -> Self {
+        state.sfu.clone()
+    }
+}
+
+pub fn build_router(state: AppState, sfu: Arc<dyn SfuAdapter>) -> Router {
     let cors = build_cors(&state);
+    let api_state = ApiState { app: state, sfu };
 
     let v1 = Router::new()
         .route("/auth/register", post(auth::register))
@@ -33,7 +60,34 @@ pub fn build_router(state: AppState) -> Router {
         .route("/voice/calls/{call_id}/accept", post(voice::accept_call))
         .route("/voice/calls/{call_id}/reject", post(voice::reject_call))
         .route("/voice/calls/{call_id}/end", post(voice::end_call))
-        .route("/voice/ice-servers", get(voice::get_ice_servers));
+        .route("/voice/ice-servers", get(voice::get_ice_servers))
+        .route(
+            "/servers",
+            get(voice::list_servers).post(voice::create_server),
+        )
+        .route("/servers/{server_id}", get(voice::get_server))
+        .route("/servers/{server_id}/join", post(voice::join_server))
+        .route("/servers/{server_id}/channels", post(voice::create_channel))
+        .route(
+            "/voice/channels/{channel_id}",
+            axum::routing::delete(voice::delete_channel),
+        )
+        .route(
+            "/voice/channels/{channel_id}/join",
+            post(voice::join_channel),
+        )
+        .route(
+            "/voice/channels/{channel_id}/leave",
+            post(voice::leave_channel),
+        )
+        .route(
+            "/voice/channels/{channel_id}/token",
+            post(voice::mint_channel_token),
+        )
+        .route(
+            "/voice/channels/{channel_id}/kick",
+            post(voice::kick_participant),
+        );
 
     Router::new()
         .route("/health", get(health::health))
@@ -41,7 +95,7 @@ pub fn build_router(state: AppState) -> Router {
         .nest("/api/v1", v1)
         .layer(TraceLayer::new_for_http())
         .layer(cors)
-        .with_state(state)
+        .with_state(api_state)
 }
 
 fn build_cors(state: &AppState) -> CorsLayer {

@@ -35,6 +35,11 @@ pub struct AppConfig {
     pub livekit_api_key: Option<String>,
     /// LiveKit API secret (server-side only, never sent to the client).
     pub livekit_api_secret: Option<String>,
+    /// How long a minted LiveKit access token remains valid, in seconds —
+    /// deliberately short (`docs/architecture/voice-architecture.md` §2.4:
+    /// "on the order of tens of seconds to a few minutes"), since it only
+    /// needs to survive the initial connection handshake.
+    pub livekit_token_ttl_seconds: i64,
     /// Allowed CORS origins, comma-separated in the environment.
     pub cors_allowed_origins: Vec<String>,
     /// Coturn realm (must match `infrastructure/coturn/turnserver.conf`).
@@ -71,6 +76,7 @@ impl AppConfig {
             livekit_url: env::var("LIVEKIT_URL").ok(),
             livekit_api_key: env::var("LIVEKIT_API_KEY").ok(),
             livekit_api_secret: env::var("LIVEKIT_API_SECRET").ok(),
+            livekit_token_ttl_seconds: parse_or("LIVEKIT_TOKEN_TTL_SECONDS", 60)?,
             cors_allowed_origins: env::var("CORS_ALLOWED_ORIGINS")
                 .unwrap_or_default()
                 .split(',')

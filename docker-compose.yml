@@ -50,6 +50,7 @@ services:
       LIVEKIT_URL: ${LIVEKIT_URL:-ws://livekit:7880}
       LIVEKIT_API_KEY: ${LIVEKIT_API_KEY:-devkey}
       LIVEKIT_API_SECRET: ${LIVEKIT_API_SECRET:?LIVEKIT_API_SECRET must be set}
+      LIVEKIT_TOKEN_TTL_SECONDS: ${LIVEKIT_TOKEN_TTL_SECONDS:-60}
       CORS_ALLOWED_ORIGINS: ${CORS_ALLOWED_ORIGINS:-tauri://localhost}
       TURN_REALM: ${TURN_REALM:-namphar-vc.local}
       TURN_STATIC_AUTH_SECRET: ${TURN_STATIC_AUTH_SECRET:?TURN_STATIC_AUTH_SECRET must be set}
@@ -72,7 +73,10 @@ services:
     ports:
       - "7880:7880"
       - "7881:7881"
-      - "50000-50100:50000-50100/udp"
+      # Matches infrastructure/livekit/livekit.yaml's Windows-safe RTC port
+      # range (50000-50100 collides with Windows' own reserved dynamic port
+      # range on a Windows Docker Desktop host).
+      - "56000-56100:56000-56100/udp"
 
   coturn:
     image: coturn/coturn:latest

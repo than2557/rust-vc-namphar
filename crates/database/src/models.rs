@@ -92,6 +92,46 @@ pub struct Call {
     pub created_at: OffsetDateTime,
 }
 
+/// A server: the minimal Phase 4 Administration-domain surface (owner-only
+/// moderation) needed to host a persistent voice-channel list — see
+/// `docs/database/erd.md` §5 and `docs/roadmap.md` Phase 4's design note.
+/// Full per-server roles/permissions are Phase 6 work.
+#[derive(Debug, Clone, sqlx::FromRow)]
+pub struct Server {
+    pub id: Id,
+    pub name: String,
+    pub owner_id: Option<Id>,
+    pub icon_url: Option<String>,
+    pub created_at: OffsetDateTime,
+    pub updated_at: OffsetDateTime,
+}
+
+/// A persistent, TS3-style voice channel (Phase 4). Replaces the early,
+/// unused `voice_rooms` schema from migration 0003 — see
+/// `docs/database/erd.md` §3's design note.
+#[derive(Debug, Clone, sqlx::FromRow)]
+pub struct VoiceChannel {
+    pub id: Id,
+    pub server_id: Id,
+    pub name: String,
+    pub sfu_room_name: String,
+    pub max_participants: i32,
+    pub created_by: Option<Id>,
+    pub created_at: OffsetDateTime,
+    pub closed_at: Option<OffsetDateTime>,
+}
+
+/// A user's current membership of a voice channel. Deleted (not
+/// soft-deleted) on leave — see `docs/database/erd.md` §3/§7.
+#[derive(Debug, Clone, sqlx::FromRow)]
+pub struct VoiceChannelMember {
+    pub channel_id: Id,
+    pub user_id: Id,
+    pub is_muted: bool,
+    pub is_speaking: bool,
+    pub joined_at: OffsetDateTime,
+}
+
 #[derive(Debug, Clone, sqlx::FromRow)]
 pub struct Message {
     pub id: Id,

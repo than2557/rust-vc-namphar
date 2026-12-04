@@ -145,8 +145,11 @@ via LiveKit at the locked 20-participant-per-channel scale.
 > `ALTER TABLE` patch.
 
 - Introduce the minimum `servers`/`server_members` surface needed to host a channel list:
-  `POST /servers`, `POST /servers/{slug}/join`, `GET /servers/{id}` (members + channel
-  list). Full per-server roles/permissions are explicitly deferred to Phase 6.
+  `POST /servers`, `POST /servers/{server_id}/join`, `GET /servers/{id}` (members +
+  channel list). Joining is by `server_id`, not a `slug` — Phase 4 has no invite/discovery
+  system at all (see `docs/api/rest-api.md`'s note on `POST /servers/{server_id}/join`),
+  so a slug-based lookup would be premature; full per-server roles/permissions, and any
+  invite system, are explicitly deferred to Phase 6.
 - Redesign `voice_rooms` into persistent `voice_channels` (`docs/database/erd.md` §3):
   channels are created by a server's owner (`POST /servers/{id}/channels`), are always
   server-scoped, and are **never auto-closed when the last member leaves** — a channel
