@@ -76,6 +76,22 @@ pub struct ConversationSummary {
     pub other_display_name: Option<String>,
 }
 
+/// A 1:1 voice call (Phase 3). `started_at` holds the moment the callee
+/// accepted — exposed to the API as `accepted_at` (see
+/// `docs/database/erd.md` §3 vs. this migration's actual column name; kept
+/// as a DTO-layer rename rather than a schema migration, matching the
+/// `content`/`body` precedent in `Message`).
+#[derive(Debug, Clone, sqlx::FromRow)]
+pub struct Call {
+    pub id: Id,
+    pub caller_id: Id,
+    pub callee_id: Id,
+    pub status: String,
+    pub started_at: Option<OffsetDateTime>,
+    pub ended_at: Option<OffsetDateTime>,
+    pub created_at: OffsetDateTime,
+}
+
 #[derive(Debug, Clone, sqlx::FromRow)]
 pub struct Message {
     pub id: Id,

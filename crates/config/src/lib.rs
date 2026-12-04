@@ -37,6 +37,22 @@ pub struct AppConfig {
     pub livekit_api_secret: Option<String>,
     /// Allowed CORS origins, comma-separated in the environment.
     pub cors_allowed_origins: Vec<String>,
+    /// Coturn realm (must match `infrastructure/coturn/turnserver.conf`).
+    pub turn_realm: String,
+    /// Shared secret used to mint time-limited TURN credentials (Coturn's
+    /// `static-auth-secret`, `use-auth-secret` REST API scheme). `None`
+    /// disables TURN credential minting; clients fall back to STUN-only.
+    pub turn_static_auth_secret: Option<String>,
+    /// Public hostname/IP clients should dial for STUN/TURN — distinct from
+    /// the Postgres-style internal `DATABASE_URL` style hosts, since this one
+    /// is handed directly to the desktop client.
+    pub turn_public_host: String,
+    /// Coturn's `listening-port` (STUN/TURN over UDP/TCP).
+    pub turn_listen_port: u16,
+    /// Coturn's `tls-listening-port` (TURNS). `None` omits `turns:` URIs.
+    pub turn_tls_port: Option<u16>,
+    /// How long a minted TURN credential remains valid, in seconds.
+    pub turn_credential_ttl_seconds: i64,
 }
 
 impl AppConfig {
@@ -62,6 +78,13 @@ impl AppConfig {
                 .filter(|s| !s.is_empty())
                 .map(str::to_string)
                 .collect(),
+            turn_realm: env::var("TURN_REALM").unwrap_or_else(|_| "rusttalk.local".to_string()),
+            turn_static_auth_secret: env::var("TURN_STATIC_AUTH_SECRET").ok(),
+            turn_public_host: env::var("TURN_PUBLIC_HOST")
+                .unwrap_or_else(|_| "localhost".to_string()),
+            turn_listen_port: parse_or("TURN_LISTEN_PORT", 3478)? as u16,
+            turn_tls_port: Some(parse_or("TURN_TLS_LISTENING_PORT", 5349)? as u16),
+            turn_credential_ttl_seconds: parse_or("TURN_CREDENTIAL_TTL_SECONDS", 3600)?,
         })
     }
 }

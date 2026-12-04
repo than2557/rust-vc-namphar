@@ -2,6 +2,7 @@ pub mod auth;
 pub mod conversations;
 pub mod health;
 pub mod users;
+pub mod voice;
 pub mod ws;
 
 use axum::Router;
@@ -27,7 +28,12 @@ pub fn build_router(state: AppState) -> Router {
             "/conversations/{conversation_id}/messages",
             get(conversations::list_messages).post(conversations::send_message),
         )
-        .route("/users/lookup", get(users::lookup_user));
+        .route("/users/lookup", get(users::lookup_user))
+        .route("/voice/calls", post(voice::place_call))
+        .route("/voice/calls/{call_id}/accept", post(voice::accept_call))
+        .route("/voice/calls/{call_id}/reject", post(voice::reject_call))
+        .route("/voice/calls/{call_id}/end", post(voice::end_call))
+        .route("/voice/ice-servers", get(voice::get_ice_servers));
 
     Router::new()
         .route("/health", get(health::health))
