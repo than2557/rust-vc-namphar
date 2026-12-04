@@ -1,0 +1,79 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n            UPDATE voice_channel_members\n            SET is_muted = COALESCE($3, is_muted),\n                is_speaking = COALESCE($4, is_speaking)\n            WHERE channel_id = $1 AND user_id = $2\n            RETURNING channel_id, user_id, is_muted, is_speaking, joined_at\n            ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "channel_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "voice_channel_members",
+            "name": "channel_id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "user_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "voice_channel_members",
+            "name": "user_id"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "is_muted",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "voice_channel_members",
+            "name": "is_muted"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "is_speaking",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "voice_channel_members",
+            "name": "is_speaking"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "joined_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "voice_channel_members",
+            "name": "joined_at"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Bool",
+        "Bool"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "fced082f1c90e6575e9f4e0c5cd4d3c178a8e2c268009853059bc461dc021c3b"
+}

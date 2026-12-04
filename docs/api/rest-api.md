@@ -511,6 +511,55 @@ Response `200 OK`: call object with `status: "rejected"`.
 Response `200 OK`: call object with `status: "ended"`, `ended_at` set. Valid from either
 party, at any point after `accepted` (or to cancel a still-`ringing` call).
 
+### `GET /servers`
+
+Lists every server the caller belongs to (oldest first) — the server list the channel
+sidebar is built from. There is no broader server directory/search endpoint: Phase 4 has
+no discovery system, so this only ever returns servers the caller has already created or
+joined.
+
+Response `200 OK`:
+```json
+{
+  "data": [
+    { "id": "018f1000-...", "name": "Namphar VC Community", "owner_id": "018f1e3a-...", "icon_url": null, "created_at": "2026-03-14T08:00:00Z" }
+  ]
+}
+```
+
+### `POST /servers`
+
+Creates a server. The caller becomes both its owner (`servers.owner_id`) and first
+member — there is no separate "create then invite yourself" step.
+
+Request:
+```json
+{ "name": "Namphar VC Community" }
+```
+
+Response `201 Created`:
+```json
+{
+  "id": "018f1000-...",
+  "name": "Namphar VC Community",
+  "owner_id": "018f1e3a-...",
+  "icon_url": null,
+  "created_at": "2026-03-14T08:00:00Z"
+}
+```
+
+### `POST /servers/{server_id}/join`
+
+Joins an existing server. **Phase 4 deliberately has no invite/discovery system** — any
+authenticated user who already knows a `server_id` may join it; a real invite flow
+(invite links, approval, discoverable/public server directories) is out of scope for this
+phase and may be added later without changing this endpoint's shape. Idempotent: joining
+a server you already belong to is a no-op.
+
+Response `204 No Content`.
+
+Errors: `404 not_found` (no such server).
+
 ### `POST /servers/{server_id}/channels`
 
 Create a persistent voice channel in a server's channel list. Owner-only
@@ -611,6 +660,26 @@ Response `200 OK`:
 ```
 
 Errors: `403 forbidden`, `422 unprocessable_entity` (`code: "channel_full"`).
+
+### `POST /voice/channels/{channel_id}/kick`
+
+Owner-only. Forcibly removes a participant from the channel's live LiveKit session (via
+the `SfuAdapter`'s `remove_participant`, `docs/architecture/voice-architecture.md` §2.7)
+and clears their `voice_channel_members` row; the channel itself remains listed and
+joinable afterward, and the kicked participant may rejoin later unless re-kicked. Added
+alongside the implementation — not present when this doc's Voice section was first
+written — since `docs/roadmap.md` Phase 4's acceptance criteria explicitly requires
+owner-kick.
+
+Request:
+```json
+{ "user_id": "018f1e3d-..." }
+```
+
+Response `204 No Content`. Triggers `voice.channel.member_left` to every member of the
+owning server, same as a voluntary leave.
+
+Errors: `403 forbidden` (caller is not the server owner).
 
 ---
 

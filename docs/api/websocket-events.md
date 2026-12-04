@@ -369,10 +369,24 @@ channel's id, consistent with how the field is already reused for 1:1 `call_id` 
 }
 ```
 
-#### `voice.channel.member_updated` (server → client)
+#### `voice.channel.member_updated` (client ↔ server)
 
-Mute state changes, speaking-state changes (from LiveKit active-speaker events relayed
-through the backend), connection-quality changes.
+Mute state and (best-effort, client-reported) speaking-state changes. Unlike every other
+event in this section, this one is also sent **client → server**: a client already
+connected to the channel's LiveKit session (so it has its own local mute state and, via
+the LiveKit client SDK's active-speaker events, its own speaking state) reports a change
+by sending this same `event_type` with `room_id` set to the channel id and a payload of
+`{ "is_muted"?: boolean, "is_speaking"?: boolean }` (either or both fields; omitted fields
+are left unchanged). The backend authorizes the sender is currently a member of that
+channel, persists the change, and rebroadcasts the enriched event below to every member
+of the owning server — this is WS-native rather than a REST endpoint for the same reason
+`message.typing` and the `webrtc.*` relay are: ephemeral, frequently-changing state with
+no need for a request/response round trip (`docs/architecture/voice-architecture.md`
+§2.5). There is deliberately no backend-side LiveKit webhook integration relaying
+speaking-state for members who have *not* joined the channel themselves — see the known
+limitation noted in the Phase 4 milestone report; `connection_quality` is similarly not
+yet populated (reserved for a future addition) and is omitted from the server's outbound
+payload today.
 
 ```json
 {
@@ -382,8 +396,7 @@ through the backend), connection-quality changes.
   "payload": {
     "user_id": "018f1e3d-...",
     "is_muted": true,
-    "is_speaking": false,
-    "connection_quality": "good"
+    "is_speaking": false
   }
 }
 ```

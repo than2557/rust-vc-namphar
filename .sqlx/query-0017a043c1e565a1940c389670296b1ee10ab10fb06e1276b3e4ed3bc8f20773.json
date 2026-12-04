@@ -1,0 +1,16 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n            INSERT INTO message_receipts (message_id, user_id, status)\n            VALUES ($1, $2, $3)\n            ON CONFLICT (message_id, user_id) DO UPDATE\n            SET status = CASE\n                    WHEN message_receipts.status = 'read' THEN 'read'\n                    ELSE EXCLUDED.status\n                END,\n                updated_at = now()\n            ",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "0017a043c1e565a1940c389670296b1ee10ab10fb06e1276b3e4ed3bc8f20773"
+}
