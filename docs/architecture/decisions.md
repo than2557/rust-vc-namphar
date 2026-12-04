@@ -1,6 +1,6 @@
-# RustTalk — Architecture Decision Records (ADR Log)
+# Namphar VC — Architecture Decision Records (ADR Log)
 
-This document records the locked technology decisions for RustTalk, one ADR per
+This document records the locked technology decisions for Namphar VC, one ADR per
 technology choice. These decisions were made deliberately and are treated as **locked for
 the scope of this architecture**: they must not be silently replaced, swapped, or
 second-guessed mid-implementation by any contributor or agent working on this codebase.
@@ -17,7 +17,7 @@ Status legend: **Accepted** (locked, currently in force). None of the ADRs below
 
 **Status:** Accepted
 
-**Context.** RustTalk needs a native desktop application for Windows and Linux that can
+**Context.** Namphar VC needs a native desktop application for Windows and Linux that can
 host a rich, modern UI (React/TypeScript), integrate with OS-level facilities (secure
 credential storage, window/tray management, native WebRTC via the OS webview), and ship
 as reasonably small, reasonably fast-starting installers (MSI/NSIS on Windows, AppImage/
@@ -137,7 +137,7 @@ runtime) as the single HTTP/WebSocket framework for `services/api-server`.
 
 **Status:** Accepted
 
-**Context.** RustTalk needs a durable, relational system of record capable of modeling
+**Context.** Namphar VC needs a durable, relational system of record capable of modeling
 the relatively complex, highly relational domain in `docs/database/erd.md` (identity,
 messaging, voice, notifications, administration/RBAC), with strong consistency
 guarantees, mature operational tooling, and a path to compile-time query safety from
@@ -227,7 +227,7 @@ handling group-call media itself (see `docs/architecture/voice-architecture.md` 
 
 **Context.** WebRTC P2P calls (ADR-0006) need STUN for NAT-reflexive address discovery
 and TURN as a relay fallback when direct connectivity cannot be established. This needs
-to be an operator-run, self-hostable component consistent with RustTalk's self-hosting
+to be an operator-run, self-hostable component consistent with Namphar VC's self-hosting
 goal (see `docs/architecture/overview.md`).
 
 **Decision.** Use **Coturn**, a mature open-source STUN/TURN server implementation, as

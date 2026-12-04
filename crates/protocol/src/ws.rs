@@ -1,10 +1,11 @@
 //! WebSocket event envelope, matching `docs/api/websocket-events.md`.
 //!
 //! Dispatch logic for these events is implemented progressively in Phase 2
-//! (messaging), Phase 3 (P2P signaling) and Phase 4 (voice rooms); this crate
-//! only defines the wire shape so every phase speaks the same protocol.
+//! (messaging), Phase 3 (P2P signaling) and Phase 4 (persistent voice
+//! channels); this crate only defines the wire shape so every phase speaks
+//! the same protocol.
 
-use rusttalk_common::Id;
+use namphar_vc_common::Id;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use time::OffsetDateTime;
@@ -21,7 +22,7 @@ pub struct Envelope {
     /// Present when the event is scoped to a conversation.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub conversation_id: Option<Id>,
-    /// Present when the event is scoped to a voice room or call.
+    /// Present when the event is scoped to a voice channel or call.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub room_id: Option<Id>,
     pub payload: Value,
@@ -79,21 +80,23 @@ pub enum EventType {
     #[serde(rename = "webrtc.ice_candidate")]
     WebrtcIceCandidate,
 
-    // Voice rooms
-    #[serde(rename = "voice.room.created")]
-    VoiceRoomCreated,
-    #[serde(rename = "voice.room.joined")]
-    VoiceRoomJoined,
-    #[serde(rename = "voice.room.left")]
-    VoiceRoomLeft,
-    #[serde(rename = "voice.member.updated")]
-    VoiceMemberUpdated,
+    // Voice channels (persistent, TS3-style — see docs/architecture/voice-architecture.md §2)
+    #[serde(rename = "voice.channel.created")]
+    VoiceChannelCreated,
+    #[serde(rename = "voice.channel.deleted")]
+    VoiceChannelDeleted,
+    #[serde(rename = "voice.channel.member_joined")]
+    VoiceChannelMemberJoined,
+    #[serde(rename = "voice.channel.member_left")]
+    VoiceChannelMemberLeft,
+    #[serde(rename = "voice.channel.member_updated")]
+    VoiceChannelMemberUpdated,
 }
 
 impl Envelope {
     pub fn new(event_type: EventType, sender_id: Option<Id>, payload: Value) -> Self {
         Self {
-            event_id: rusttalk_common::new_id(),
+            event_id: namphar_vc_common::new_id(),
             event_type,
             sender_id,
             timestamp: OffsetDateTime::now_utc(),

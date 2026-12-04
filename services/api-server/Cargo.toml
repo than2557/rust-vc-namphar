@@ -1,5 +1,5 @@
 [package]
-name = "rusttalk-api-server"
+name = "namphar-vc-api-server"
 version = "0.1.0"
 edition = "2024"
 
@@ -8,16 +8,16 @@ axum = { version = "0.8.9", features = ["ws"] }
 axum-extra = { version = "0.12.6", features = ["typed-header"] }
 dotenvy = "0.15.7"
 futures-util = "0.3.31"
-rusttalk-auth = { version = "0.1.0", path = "../../crates/auth" }
-rusttalk-common = { version = "0.1.0", path = "../../crates/common" }
-rusttalk-config = { version = "0.1.0", path = "../../crates/config" }
-rusttalk-core = { version = "0.1.0", path = "../../crates/core" }
-rusttalk-database = { version = "0.1.0", path = "../../crates/database" }
-rusttalk-messaging = { version = "0.1.0", path = "../../crates/messaging" }
-rusttalk-protocol = { version = "0.1.0", path = "../../crates/protocol" }
-rusttalk-security = { version = "0.1.0", path = "../../crates/security" }
-rusttalk-signaling = { version = "0.1.0", path = "../../crates/signaling" }
-rusttalk-voice = { version = "0.1.0", path = "../../crates/voice" }
+namphar-vc-auth = { version = "0.1.0", path = "../../crates/auth" }
+namphar-vc-common = { version = "0.1.0", path = "../../crates/common" }
+namphar-vc-config = { version = "0.1.0", path = "../../crates/config" }
+namphar-vc-core = { version = "0.1.0", path = "../../crates/core" }
+namphar-vc-database = { version = "0.1.0", path = "../../crates/database" }
+namphar-vc-messaging = { version = "0.1.0", path = "../../crates/messaging" }
+namphar-vc-protocol = { version = "0.1.0", path = "../../crates/protocol" }
+namphar-vc-security = { version = "0.1.0", path = "../../crates/security" }
+namphar-vc-signaling = { version = "0.1.0", path = "../../crates/signaling" }
+namphar-vc-voice = { version = "0.1.0", path = "../../crates/voice" }
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.154"
 sqlx = { version = "0.9.1", default-features = false, features = ["postgres", "runtime-tokio", "tls-rustls"] }

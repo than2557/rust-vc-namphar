@@ -1,6 +1,6 @@
-# RustTalk — Security Model
+# Namphar VC — Security Model
 
-This document describes RustTalk's security architecture as currently locked in: the
+This document describes Namphar VC's security architecture as currently locked in: the
 transport, authentication, session, storage, and input-handling mechanisms the backend
 and client implement, and an explicit statement of what is and is not covered (notably,
 end-to-end encryption).
@@ -212,7 +212,7 @@ Message attachments (and avatar uploads) are validated before being persisted or
 
 ## 11. Explicitly Out of Scope: End-to-End Encryption
 
-**This version of RustTalk does not provide end-to-end encryption (E2EE).** This is a
+**This version of Namphar VC does not provide end-to-end encryption (E2EE).** This is a
 deliberate, stated scope boundary, not an oversight, and should not be assumed or implied
 by any marketing/UX copy without this caveat:
 
@@ -222,7 +222,7 @@ by any marketing/UX copy without this caveat:
   controls, backup handling — operator responsibility, not something this
   application-layer architecture provides).
 - **The server operator can access plaintext message content.** Anyone with legitimate
-  database access to a RustTalk deployment (the self-hosting operator, or the hosting
+  database access to a Namphar VC deployment (the self-hosting operator, or the hosting
   provider in Mode B) can, in principle, read message bodies stored in the `messages`
   table. There is no client-side encryption layer that would prevent this. Call *audio*
   itself is not persisted and is protected by DTLS-SRTP in transit regardless (the
@@ -247,12 +247,12 @@ by any marketing/UX copy without this caveat:
   - The separation between REST (message creation, a natural place to deliver
     sender-encrypted ciphertext) and WebSocket (fan-out, a natural place to relay that
     ciphertext opaquely) already matches the shape a real E2EE design would want.
-- Until such a design is built and documented, **no component of RustTalk should be
+- Until such a design is built and documented, **no component of Namphar VC should be
   described to end users as end-to-end encrypted.**
 
 ## 12. No Custom Cryptography
 
-RustTalk does not implement, and must not in future phases introduce, any custom-designed
+Namphar VC does not implement, and must not in future phases introduce, any custom-designed
 cryptographic primitive, mode, or protocol. Every cryptographic mechanism used — TLS,
 DTLS-SRTP, Argon2id, JWT signing — is provided by established, widely reviewed libraries
 and standards, used according to their documented, conventional usage patterns. Any

@@ -1,4 +1,4 @@
-//! Shared, dependency-light utilities used across the RustTalk backend crates.
+//! Shared, dependency-light utilities used across the Namphar VC backend crates.
 
 pub mod pagination;
 pub mod time_util;

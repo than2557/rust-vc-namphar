@@ -1,6 +1,6 @@
 //! Environment-based configuration loading.
 //!
-//! RustTalk never hardcodes server URLs, ports or secrets: everything here is
+//! Namphar VC never hardcodes server URLs, ports or secrets: everything here is
 //! read from the process environment (optionally via a local `.env` file in
 //! development), so the same binary can run self-hosted, in a private cloud,
 //! or behind any reverse proxy, as required by the hosting architecture spec.
@@ -78,7 +78,7 @@ impl AppConfig {
                 .filter(|s| !s.is_empty())
                 .map(str::to_string)
                 .collect(),
-            turn_realm: env::var("TURN_REALM").unwrap_or_else(|_| "rusttalk.local".to_string()),
+            turn_realm: env::var("TURN_REALM").unwrap_or_else(|_| "namphar-vc.local".to_string()),
             turn_static_auth_secret: env::var("TURN_STATIC_AUTH_SECRET").ok(),
             turn_public_host: env::var("TURN_PUBLIC_HOST")
                 .unwrap_or_else(|_| "localhost".to_string()),

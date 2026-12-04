@@ -1,6 +1,6 @@
-# RustTalk — System Design
+# Namphar VC — System Design
 
-This document describes RustTalk's four architectural layers, the responsibilities of
+This document describes Namphar VC's four architectural layers, the responsibilities of
 each Rust crate and service, and the end-to-end data flows for the two most
 architecturally significant operations: sending a message and placing a call.
 

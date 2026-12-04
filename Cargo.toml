@@ -19,8 +19,8 @@ members = [
 version = "0.1.0"
 edition = "2021"
 license = "MIT"
-authors = ["RustTalk Contributors"]
-repository = "https://github.com/rusttalk/rusttalk"
+authors = ["Namphar VC Contributors"]
+repository = "https://github.com/than2557/rust-vc-namphar"
 
 [profile.dev]
 debug = 1

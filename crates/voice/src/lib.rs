@@ -13,11 +13,11 @@
 //! `SfuAdapter` (below) — see `docs/roadmap.md`.
 
 use hmac::{Hmac, KeyInit, Mac};
-use rusttalk_common::Id;
-use rusttalk_config::AppConfig;
-use rusttalk_core::AppError;
-use rusttalk_database::repositories::{CallRepository, UserRepository};
-use rusttalk_protocol::rest::voice::{CallDto, IceServerDto, IceServersResponse};
+use namphar_vc_common::Id;
+use namphar_vc_config::AppConfig;
+use namphar_vc_core::AppError;
+use namphar_vc_database::repositories::{CallRepository, UserRepository};
+use namphar_vc_protocol::rest::voice::{CallDto, IceServerDto, IceServersResponse};
 use sha1::Sha1;
 use sqlx::PgPool;
 use time::OffsetDateTime;
@@ -44,7 +44,7 @@ pub async fn place_call(pool: &PgPool, caller_id: Id, callee_id: Id) -> Result<C
     }
 
     let call = calls
-        .create(rusttalk_common::new_id(), caller_id, callee_id)
+        .create(namphar_vc_common::new_id(), caller_id, callee_id)
         .await?;
     Ok(to_call_dto(call))
 }
@@ -176,7 +176,7 @@ fn sign_turn_username(secret: &str, username: &str) -> String {
     base64::engine::general_purpose::STANDARD.encode(mac.finalize().into_bytes())
 }
 
-fn to_call_dto(call: rusttalk_database::models::Call) -> CallDto {
+fn to_call_dto(call: namphar_vc_database::models::Call) -> CallDto {
     CallDto {
         id: call.id,
         caller_id: call.caller_id,
@@ -224,7 +224,7 @@ mod tests {
     #[test]
     fn mint_ice_servers_is_stun_only_without_a_configured_secret() {
         let config = test_config(None);
-        let user_id = rusttalk_common::new_id();
+        let user_id = namphar_vc_common::new_id();
         let response = mint_ice_servers(&config, user_id);
         assert_eq!(response.ice_servers.len(), 1);
         assert!(response.ice_servers[0].urls[0].starts_with("stun:"));
@@ -233,7 +233,7 @@ mod tests {
     #[test]
     fn mint_ice_servers_includes_turn_and_turns_when_secret_is_configured() {
         let config = test_config(Some("shh".to_string()));
-        let user_id = rusttalk_common::new_id();
+        let user_id = namphar_vc_common::new_id();
         let response = mint_ice_servers(&config, user_id);
         assert_eq!(response.ice_servers.len(), 2);
         let turn = &response.ice_servers[1];
@@ -259,7 +259,7 @@ mod tests {
             livekit_api_key: None,
             livekit_api_secret: None,
             cors_allowed_origins: vec![],
-            turn_realm: "rusttalk.local".into(),
+            turn_realm: "namphar-vc.local".into(),
             turn_static_auth_secret,
             turn_public_host: "localhost".into(),
             turn_listen_port: 3478,

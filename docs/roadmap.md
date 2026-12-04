@@ -1,6 +1,6 @@
-# RustTalk — Development Roadmap
+# Namphar VC — Development Roadmap
 
-RustTalk is built in eight phases, numbered 0 through 7, each with a concrete deliverable
+Namphar VC is built in eight phases, numbered 0 through 7, each with a concrete deliverable
 and acceptance criteria before moving to the next. Phases are intentionally sequential —
 each one depends on infrastructure the previous phase established (e.g. voice features
 depend on the auth/session model from Phase 1; group voice depends on the signaling
@@ -113,36 +113,87 @@ toward.
 - A short network interruption during a call recovers without both parties needing to
   hang up and redial, where the underlying network loss is recoverable at all.
 
-## Phase 4 — Group Voice
+## Phase 4 — Group Voice (TS3-style persistent channels)
 
-**Goal:** working group voice rooms via LiveKit at the locked 20-participant scale.
+**Goal:** a TeamSpeak-style experience — each server has a standing list of voice channels
+that members join and leave freely and see live member presence for, before ever joining,
+via LiveKit at the locked 20-participant-per-channel scale.
 
-- Deploy LiveKit (`docs/architecture/deployment.md`) and implement
-  `POST /voice/rooms`, `/join`, `/leave`, `GET /voice/rooms/{id}`, and
-  `POST /voice/rooms/{id}/token` (`docs/api/rest-api.md` — Voice), with the backend
+> **Design note (supersedes the previously planned ad-hoc-room flow):** Phase 4 was
+> originally scoped around any user creating a one-off `voice_room` on demand (closer to
+> "start a group call"). Per an explicit product decision, it is now scoped around
+> **persistent, server-owned voice channels** that always exist in a server's channel
+> list — closer to TeamSpeak/Discord than to a meeting-call model. This does not reopen
+> ADR-0007 (LiveKit is unchanged as the SFU); it changes the *application-level lifecycle*
+> built on top of it. A lightweight ad-hoc group-call flow outside a server is explicitly
+> out of scope for this phase and may be revisited later as its own addition.
+>
+> This also surfaces a pre-existing gap: `docs/database/erd.md` §5 (Administration —
+> `servers`, `roles`, `permissions`) was never assigned to a roadmap phase. Persistent
+> channels need a `server` to belong to, so this phase introduces the minimum of that
+> domain required for a channel list to exist; the full granular RBAC engine (`roles`/
+> `permissions`/`role_permissions`/`member_roles`) stays deferred to Phase 6, and Phase 4
+> uses a simple owner-only moderation model (`servers.owner_id`) in the meantime.
+>
+> It also surfaces a second pre-existing gap: `migrations/0003_voice.up.sql` already
+> created `voice_rooms`/`voice_room_members` tables early (Phase 0/1 forward-looking
+> schema), with a shape (`conversation_id`-scoped, `is_locked`, per-member `role`) that
+> matches neither the old ERD nor this redesign. Those two tables are unused dead schema
+> today (no Phase 3 code reads/writes them) — Phase 4's first implementation step is a
+> corrective migration that drops/replaces them with `voice_channels`/
+> `voice_channel_members` per the revised `docs/database/erd.md` §3, not an in-place
+> `ALTER TABLE` patch.
+
+- Introduce the minimum `servers`/`server_members` surface needed to host a channel list:
+  `POST /servers`, `POST /servers/{slug}/join`, `GET /servers/{id}` (members + channel
+  list). Full per-server roles/permissions are explicitly deferred to Phase 6.
+- Redesign `voice_rooms` into persistent `voice_channels` (`docs/database/erd.md` §3):
+  channels are created by a server's owner (`POST /servers/{id}/channels`), are always
+  server-scoped, and are **never auto-closed when the last member leaves** — a channel
+  with zero members stays listed and joinable indefinitely, exactly like a TS3/Discord
+  voice channel. `closed_at` now means "explicitly deleted by the owner," not "emptied."
+- Implement `POST /voice/channels/{id}/join`, `/leave`, and
+  `POST /voice/channels/{id}/token` (`docs/api/rest-api.md` — Voice), with the backend
   minting short-lived LiveKit JWTs per `docs/architecture/voice-architecture.md` §2.3 and
   never exposing the LiveKit API secret to any client.
-- Implement room participant management (join/leave bookkeeping, the 20-participant cap
-  enforcement) and the corresponding WebSocket events
-  (`voice.room.created`/`joined`/`left`, `voice.member.updated`).
-- Build the group voice UI: participant tiles, active-speaker indication, per-participant
-  mute state, and a visible connection-quality indicator per participant.
+- Implement live channel presence: joining/leaving/mute-or-speaking-state changes
+  broadcast `voice.channel.member_joined`/`member_left`/`member_updated` to **every member
+  of the server**, not just participants already in that channel — so the channel list
+  itself shows accurate live member avatars per channel before anyone joins, which is the
+  core TS3 UX this phase targets.
+- Build the TS3-style channel-list UI: a per-server sidebar tree of voice channels, each
+  showing its current members (avatar + speaking/mute indicator) live; clicking any
+  channel joins it immediately — no ringing/accept step, joining is a one-step action
+  gated only by server membership — with a persistent "currently in: #channel-name"
+  indicator and mute toggle while connected.
 - Implement moderation actions backed by the `SfuAdapter`'s `remove_participant`/
-  `close_room` (`docs/architecture/voice-architecture.md` §2.5): kicking a participant
-  from a room, force-closing an abandoned room.
-- Explicitly test at the locked participant ceiling.
+  `close_room` (`docs/architecture/voice-architecture.md` §2.5), gated to the server
+  owner for this phase: kicking a participant from a channel, and deleting a channel
+  (which force-closes any active LiveKit session for it).
+- Explicitly test at the locked participant ceiling, and test the always-listed/
+  never-auto-closed channel lifecycle.
 
 **Acceptance criteria:**
-- A voice room can be created, joined by multiple clients, and shows accurate
-  active-speaker and mute-state UI for all participants in near real time.
-- Attempting to join a room already at 20 participants is rejected server-side
-  (`422 room_full`), not merely discouraged client-side.
-- **A live test with 20 concurrent participants in one room** completes without
+- A server owner can create a persistent voice channel that appears in every member's
+  channel list immediately, showing 0 members, and it remains listed indefinitely with no
+  one in it.
+- Any two members of the same server can join the same channel independently (no call
+  placed/accepted — joining is a one-step action) and are shown to each other with
+  accurate live speaking/mute-state UI in near real time.
+- A third member who has not joined that channel still sees, in the channel list alone,
+  that the first two members are currently in it — live presence is visible without
+  joining.
+- Attempting to join a channel already at 20 participants is rejected server-side
+  (`422 channel_full`), not merely discouraged client-side.
+- **A live test with 20 concurrent participants in one channel** completes without
   server-side token-issuance failures and without unacceptable audio degradation,
   validating the locked participant cap end-to-end rather than only in isolated unit
   tests.
-- A room owner/permitted role can kick a participant from a voice room and that
-  participant is actually removed from the LiveKit session, not just hidden in the UI.
+- The server owner can kick a participant from a voice channel and that participant is
+  actually removed from the LiveKit session, not just hidden in the UI; the channel
+  itself remains listed and joinable afterward.
+- Deleting a channel force-closes any active LiveKit session for it and removes it from
+  every member's channel list.
 
 ## Phase 5 — Complete Messaging Features
 

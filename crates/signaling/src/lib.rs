@@ -1,5 +1,5 @@
 //! The WebSocket gateway: connection lifecycle (registration/teardown) and
-//! fan-out of `rusttalk_protocol::ws::Envelope` frames to a user's currently
+//! fan-out of `namphar_vc_protocol::ws::Envelope` frames to a user's currently
 //! open sockets.
 //!
 //! This crate decides *how* an event reaches the right open connections; it
@@ -12,7 +12,7 @@
 //! are implemented in Phase 2. Relaying WebRTC SDP/ICE payloads between call
 //! participants (`webrtc.offer`/`answer`/`ice_candidate`) is Phase 3 work and
 //! is not yet built — only the wire shapes exist so far, in
-//! `rusttalk_protocol::ws::EventType`.
+//! `namphar_vc_protocol::ws::EventType`.
 //!
 //! A single-instance deployment fans events out in-process via this
 //! registry; cross-instance fan-out (Redis pub/sub, for horizontally scaled
@@ -21,8 +21,8 @@
 
 use std::collections::HashMap;
 
-use rusttalk_common::Id;
-use rusttalk_protocol::ws::Envelope;
+use namphar_vc_common::Id;
+use namphar_vc_protocol::ws::Envelope;
 use tokio::sync::{RwLock, mpsc};
 
 #[derive(Debug, thiserror::Error)]
@@ -54,7 +54,7 @@ impl ConnectionRegistry {
     /// caller (the WS handler) forwards every item from this channel onto
     /// the actual socket.
     pub async fn register(&self, user_id: Id) -> (Id, mpsc::UnboundedReceiver<Envelope>) {
-        let connection_id = rusttalk_common::new_id();
+        let connection_id = namphar_vc_common::new_id();
         let (sender, receiver) = mpsc::unbounded_channel();
         let mut connections = self.connections.write().await;
         connections.entry(user_id).or_default().push(Connection {
@@ -114,7 +114,7 @@ mod tests {
 
     fn test_envelope() -> Envelope {
         Envelope::new(
-            rusttalk_protocol::ws::EventType::ConnectionHeartbeat,
+            namphar_vc_protocol::ws::EventType::ConnectionHeartbeat,
             None,
             json!({}),
         )
@@ -123,7 +123,7 @@ mod tests {
     #[tokio::test]
     async fn send_to_user_fans_out_to_all_of_that_users_connections() {
         let registry = ConnectionRegistry::new();
-        let user_id = rusttalk_common::new_id();
+        let user_id = namphar_vc_common::new_id();
 
         let (_id_a, mut rx_a) = registry.register(user_id).await;
         let (_id_b, mut rx_b) = registry.register(user_id).await;
@@ -137,7 +137,7 @@ mod tests {
     #[tokio::test]
     async fn unregister_stops_further_delivery_to_that_connection() {
         let registry = ConnectionRegistry::new();
-        let user_id = rusttalk_common::new_id();
+        let user_id = namphar_vc_common::new_id();
 
         let (conn_id, mut rx) = registry.register(user_id).await;
         registry.unregister(user_id, conn_id).await;
@@ -151,8 +151,8 @@ mod tests {
     #[tokio::test]
     async fn send_to_users_only_reaches_listed_recipients() {
         let registry = ConnectionRegistry::new();
-        let user_a = rusttalk_common::new_id();
-        let user_b = rusttalk_common::new_id();
+        let user_a = namphar_vc_common::new_id();
+        let user_b = namphar_vc_common::new_id();
 
         let (_id, mut rx_a) = registry.register(user_a).await;
         let (_id, mut rx_b) = registry.register(user_b).await;

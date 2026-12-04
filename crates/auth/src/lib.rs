@@ -4,11 +4,13 @@
 //! rotation); it knows nothing about HTTP. `services/api-server` maps these
 //! calls onto the `/api/v1/auth/*` routes described in `docs/api/rest-api.md`.
 
-use rusttalk_core::AppError;
-use rusttalk_database::repositories::{DeviceRepository, SessionRepository, UserRepository};
-use rusttalk_protocol::rest::auth::{AuthResponse, LoginRequest, RefreshRequest, RegisterRequest};
-use rusttalk_protocol::rest::user::UserDto;
-use rusttalk_security::{JwtKeys, jwt, password};
+use namphar_vc_core::AppError;
+use namphar_vc_database::repositories::{DeviceRepository, SessionRepository, UserRepository};
+use namphar_vc_protocol::rest::auth::{
+    AuthResponse, LoginRequest, RefreshRequest, RegisterRequest,
+};
+use namphar_vc_protocol::rest::user::UserDto;
+use namphar_vc_security::{JwtKeys, jwt, password};
 use sqlx::PgPool;
 use time::{Duration, OffsetDateTime};
 
@@ -65,7 +67,7 @@ pub async fn register(pool: &PgPool, req: RegisterRequest) -> Result<UserDto, Ap
 
     let user = users
         .create(
-            rusttalk_common::new_id(),
+            namphar_vc_common::new_id(),
             req.username.trim(),
             req.email.trim(),
             &password_hash,
@@ -102,7 +104,7 @@ pub async fn login(
         let devices = DeviceRepository::new(pool);
         let platform = req.platform.as_deref().unwrap_or("other");
         let device = devices
-            .find_or_create(rusttalk_common::new_id(), user.id, device_name, platform)
+            .find_or_create(namphar_vc_common::new_id(), user.id, device_name, platform)
             .await?;
         Some(device.id)
     } else {
@@ -169,14 +171,14 @@ pub async fn refresh(
     })
 }
 
-pub async fn logout(pool: &PgPool, session_id: rusttalk_common::Id) -> Result<(), AppError> {
+pub async fn logout(pool: &PgPool, session_id: namphar_vc_common::Id) -> Result<(), AppError> {
     SessionRepository::new(pool).revoke(session_id).await?;
     Ok(())
 }
 
 pub async fn current_user(
     pool: &PgPool,
-    user_id: rusttalk_common::Id,
+    user_id: namphar_vc_common::Id,
 ) -> Result<UserDto, AppError> {
     let user = UserRepository::new(pool)
         .find_by_id(user_id)
@@ -191,8 +193,8 @@ async fn issue_session(
     jwt_keys: &JwtKeys,
     access_ttl: Duration,
     refresh_ttl: Duration,
-    user_id: rusttalk_common::Id,
-    device_id: Option<rusttalk_common::Id>,
+    user_id: namphar_vc_common::Id,
+    device_id: Option<namphar_vc_common::Id>,
     user_agent: Option<&str>,
     ip_address: Option<&str>,
 ) -> Result<(String, String, i64), AppError> {
@@ -200,7 +202,7 @@ async fn issue_session(
     // The session id is generated client-side (not DB-assigned) specifically
     // so the access token's `sid` claim can be minted in the same pass as the
     // session row, with no placeholder-then-rotate round trip.
-    let session_id = rusttalk_common::new_id();
+    let session_id = namphar_vc_common::new_id();
 
     let (access_token, jti) = jwt::create_access_token(jwt_keys, user_id, session_id, access_ttl)
         .map_err(|e| AppError::Internal(Box::new(e)))?;
@@ -223,7 +225,7 @@ async fn issue_session(
     Ok((access_token, refresh.plaintext, access_ttl.whole_seconds()))
 }
 
-fn to_user_dto(user: rusttalk_database::models::User) -> UserDto {
+fn to_user_dto(user: namphar_vc_database::models::User) -> UserDto {
     UserDto {
         id: user.id,
         username: user.username,

@@ -1,9 +1,9 @@
 use axum::Json;
 use axum::extract::{Path, State};
-use rusttalk_common::Id;
-use rusttalk_core::AppState;
-use rusttalk_protocol::rest::voice::{CallDto, CreateCallRequest, IceServersResponse};
-use rusttalk_protocol::ws::{Envelope, EventType};
+use namphar_vc_common::Id;
+use namphar_vc_core::AppState;
+use namphar_vc_protocol::rest::voice::{CallDto, CreateCallRequest, IceServersResponse};
+use namphar_vc_protocol::ws::{Envelope, EventType};
 use serde_json::json;
 
 use crate::error::ApiError;
@@ -14,7 +14,7 @@ pub async fn place_call(
     user: AuthUser,
     Json(body): Json<CreateCallRequest>,
 ) -> Result<Json<CallDto>, ApiError> {
-    let call = rusttalk_voice::place_call(&state.pool, user.user_id, body.callee_id).await?;
+    let call = namphar_vc_voice::place_call(&state.pool, user.user_id, body.callee_id).await?;
 
     let envelope = Envelope::new(
         EventType::CallIncoming,
@@ -35,7 +35,7 @@ pub async fn accept_call(
     user: AuthUser,
     Path(call_id): Path<Id>,
 ) -> Result<Json<CallDto>, ApiError> {
-    let call = rusttalk_voice::accept_call(&state.pool, call_id, user.user_id).await?;
+    let call = namphar_vc_voice::accept_call(&state.pool, call_id, user.user_id).await?;
 
     let envelope = Envelope::new(
         EventType::CallAccepted,
@@ -56,7 +56,7 @@ pub async fn reject_call(
     user: AuthUser,
     Path(call_id): Path<Id>,
 ) -> Result<Json<CallDto>, ApiError> {
-    let call = rusttalk_voice::reject_call(&state.pool, call_id, user.user_id).await?;
+    let call = namphar_vc_voice::reject_call(&state.pool, call_id, user.user_id).await?;
 
     let envelope = Envelope::new(
         EventType::CallRejected,
@@ -78,7 +78,7 @@ pub async fn end_call(
     Path(call_id): Path<Id>,
 ) -> Result<Json<CallDto>, ApiError> {
     let (call, other_participant) =
-        rusttalk_voice::end_call(&state.pool, call_id, user.user_id).await?;
+        namphar_vc_voice::end_call(&state.pool, call_id, user.user_id).await?;
 
     let envelope = Envelope::new(
         EventType::CallEnded,
@@ -98,7 +98,7 @@ pub async fn get_ice_servers(
     State(state): State<AppState>,
     user: AuthUser,
 ) -> Json<IceServersResponse> {
-    Json(rusttalk_voice::mint_ice_servers(
+    Json(namphar_vc_voice::mint_ice_servers(
         &state.config,
         user.user_id,
     ))

@@ -1,10 +1,10 @@
-# Reverse proxy for a self-hosted RustTalk deployment (Mode A).
-# Replace `rusttalk.example.com` with your real domain; Caddy then handles
+# Reverse proxy for a self-hosted Namphar VC deployment (Mode A).
+# Replace `namphar-vc.example.com` with your real domain; Caddy then handles
 # TLS 1.2/1.3 automatically via Let's Encrypt. For a LAN/home-server
 # deployment without a public domain, swap the site address for ":443" and
 # supply your own certificate via `tls`.
 
-rusttalk.example.com {
+namphar-vc.example.com {
     encode gzip
 
     # REST API
@@ -24,6 +24,6 @@ rusttalk.example.com {
     }
 
     handle {
-        respond "RustTalk server" 200
+        respond "Namphar VC server" 200
     }
 }

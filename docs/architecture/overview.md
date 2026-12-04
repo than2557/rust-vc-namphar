@@ -1,8 +1,8 @@
-# RustTalk — Architecture Overview
+# Namphar VC — Architecture Overview
 
-## 1. What is RustTalk
+## 1. What is Namphar VC
 
-RustTalk is a self-hosted and cloud-hostable desktop chat and voice communication
+Namphar VC is a self-hosted and cloud-hostable desktop chat and voice communication
 platform, drawing on the strengths of Discord (voice-first communities, servers/channels),
 Element/Matrix (self-hosting, federation-friendly posture, operator control over data), and
 Telegram (fast, lightweight desktop client, simple conversation model). It ships as a native
@@ -10,7 +10,7 @@ desktop application built with **Tauri 2**, backed by a **Rust/Axum** service th
 a company, or a hosting provider can run on their own infrastructure or consume as a managed
 cloud offering.
 
-RustTalk is not a hosted SaaS product with a single, Anthropic-run backend. It is a
+Namphar VC is not a hosted SaaS product with a single, Anthropic-run backend. It is a
 **platform you deploy** — either on your own server ("self-hosted", Mode A) or against a
 cloud/tenant-isolated deployment that a provider runs on behalf of multiple customers
 ("hosted", Mode B). The desktop client is deployment-agnostic: it is configured at runtime
@@ -23,7 +23,7 @@ with the URL of whichever backend it should talk to.
 > requiring them to hand their conversations, voice data, or identity graph to a third
 > party they don't operate themselves.
 
-Concretely, RustTalk aims to deliver:
+Concretely, Namphar VC aims to deliver:
 
 - **Real-time direct and group messaging** with delivery/read receipts, typing indicators,
   reactions, attachments, and offline sync.
@@ -62,11 +62,11 @@ Concretely, RustTalk aims to deliver:
 
 ## 4. Non-Goals (for the versions covered by this documentation set)
 
-- **End-to-end encryption.** This version of RustTalk does **not** implement E2EE. Message
+- **End-to-end encryption.** This version of Namphar VC does **not** implement E2EE. Message
   content is readable by the backend operator at rest and in transit (over TLS). This is a
   deliberate, explicit scope decision — not an oversight — and is called out again in
   `docs/security/security-model.md`.
-- **Federation between independently operated RustTalk deployments.** Each deployment
+- **Federation between independently operated Namphar VC deployments.** Each deployment
   (self-hosted instance or hosted tenant) is an island; there is no server-to-server
   federation protocol in this phase (unlike Matrix).
   i.e. a user on deployment A cannot message a user on deployment B without both having
@@ -77,7 +77,7 @@ Concretely, RustTalk aims to deliver:
 - **Video calling.** Voice (audio) is the only real-time media type in scope. The WebRTC
   and LiveKit infrastructure could technically carry video in the future, but no video UI,
   bandwidth budget, or SFU video configuration is part of the locked spec.
-- **Custom cryptography.** Nowhere in RustTalk does the project invent its own crypto
+- **Custom cryptography.** Nowhere in Namphar VC does the project invent its own crypto
   primitives; it relies exclusively on vetted, standard mechanisms (TLS, DTLS-SRTP,
   Argon2id, JWT) provided by established libraries.
 - **Horizontal auto-scaling orchestration (Kubernetes, etc.) as a first-class deliverable.**
@@ -152,7 +152,7 @@ Key properties visible in this diagram:
 
 ## 6. Modular Monorepo Layout
 
-RustTalk is developed as a single Cargo + npm workspace ("monorepo") so that the desktop
+Namphar VC is developed as a single Cargo + npm workspace ("monorepo") so that the desktop
 app, the backend service, and shared Rust logic evolve together with atomic, consistent
 commits and a single CI pipeline.
 

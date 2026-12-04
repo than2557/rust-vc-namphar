@@ -1,4 +1,4 @@
-# RustTalk — REST API Reference
+# Namphar VC — REST API Reference
 
 Base path: **`/api/v1`**, served behind Caddy over HTTPS (see
 `docs/architecture/deployment.md`). All request/response bodies are JSON
@@ -511,13 +511,17 @@ Response `200 OK`: call object with `status: "rejected"`.
 Response `200 OK`: call object with `status: "ended"`, `ended_at` set. Valid from either
 party, at any point after `accepted` (or to cancel a still-`ringing` call).
 
-### `POST /voice/rooms`
+### `POST /servers/{server_id}/channels`
 
-Create a group voice room.
+Create a persistent voice channel in a server's channel list. Owner-only
+(`servers.owner_id`) for Phase 4; see `docs/architecture/voice-architecture.md` §2.1 and
+`docs/roadmap.md` Phase 4 for why this replaced the earlier ad-hoc `POST /voice/rooms`
+design — a channel is **never** auto-deleted when it empties out, unlike that earlier
+design.
 
 Request:
 ```json
-{ "name": "standup", "server_id": "018f1000-..." }
+{ "name": "standup" }
 ```
 
 Response `201 Created`:
@@ -527,49 +531,73 @@ Response `201 Created`:
   "name": "standup",
   "server_id": "018f1000-...",
   "max_participants": 20,
+  "member_count": 0,
   "created_at": "2026-03-14T08:30:00Z"
 }
 ```
 
-### `POST /voice/rooms/{room_id}/join`
+Errors: `403 forbidden` (caller is not the server owner).
 
-Registers room membership server-side (distinct from, and a prerequisite to, calling
-`POST /voice/rooms/{room_id}/token` to actually obtain SFU credentials — this endpoint is
-what enforces the 20-participant cap and emits `voice.room.joined`).
+### `DELETE /voice/channels/{channel_id}`
 
-Response `200 OK`:
-```json
-{ "room_id": "018f4000-...", "user_id": "018f1e3a-...", "joined_at": "2026-03-14T08:31:00Z" }
-```
-
-Errors: `422 unprocessable_entity` (`code: "room_full"`).
-
-### `POST /voice/rooms/{room_id}/leave`
+Owner-only. Force-closes any active LiveKit session for the channel and removes it from
+every member's channel list (`closed_at` is set — see `docs/database/erd.md` §3/§7).
 
 Response `204 No Content`.
 
-### `GET /voice/rooms/{room_id}`
+### `POST /voice/channels/{channel_id}/join`
+
+Registers channel membership server-side (distinct from, and a prerequisite to, calling
+`POST /voice/channels/{channel_id}/token` to actually obtain SFU credentials — this
+endpoint is what enforces the 20-participant cap and emits
+`voice.channel.member_joined` to every member of the owning server, not just the
+channel's other occupants).
 
 Response `200 OK`:
 ```json
+{ "channel_id": "018f4000-...", "user_id": "018f1e3a-...", "joined_at": "2026-03-14T08:31:00Z" }
+```
+
+Errors: `403 forbidden` (not a member of the owning server), `422 unprocessable_entity`
+(`code: "channel_full"`).
+
+### `POST /voice/channels/{channel_id}/leave`
+
+Response `204 No Content`. The `voice_channels` row itself is unaffected — it remains
+listed at a lower `member_count`, even if that reaches zero.
+
+### `GET /servers/{server_id}` — includes the channel list
+
+Response `200 OK` (abbreviated to the voice-relevant fields):
+```json
 {
-  "id": "018f4000-...",
-  "name": "standup",
-  "server_id": "018f1000-...",
-  "max_participants": 20,
-  "member_count": 4,
-  "members": [
-    { "user_id": "018f1e3a-...", "is_muted": false, "is_speaking": true }
+  "id": "018f1000-...",
+  "name": "Namphar VC Community",
+  "channels": [
+    {
+      "id": "018f4000-...",
+      "name": "standup",
+      "max_participants": 20,
+      "member_count": 2,
+      "members": [
+        { "user_id": "018f1e3a-...", "is_muted": false, "is_speaking": true }
+      ]
+    },
+    { "id": "018f4001-...", "name": "general", "max_participants": 20, "member_count": 0, "members": [] }
   ]
 }
 ```
 
-### `POST /voice/rooms/{room_id}/token`
+This is how the channel-list UI shows live presence for channels a member has **not**
+joined — the member list is included for every channel, not only the one the caller is
+currently in.
 
-Mint a short-lived LiveKit access token for the caller to join this room's SFU session
-(see `docs/architecture/voice-architecture.md` §2.3). Requires the caller to already have
-an active `voice_room_members` row (i.e. to have called `join` first), or performs the
-join implicitly if the room is not full — exact behavior is an implementation choice
+### `POST /voice/channels/{channel_id}/token`
+
+Mint a short-lived LiveKit access token for the caller to join this channel's SFU session
+(see `docs/architecture/voice-architecture.md` §2.4). Requires the caller to already have
+an active `voice_channel_members` row (i.e. to have called `join` first), or performs the
+join implicitly if the channel is not full — exact behavior is an implementation choice
 documented at the handler level, but the **server-side authorization check always
 happens before a token is minted.**
 
@@ -582,7 +610,7 @@ Response `200 OK`:
 }
 ```
 
-Errors: `403 forbidden`, `422 unprocessable_entity` (`code: "room_full"`).
+Errors: `403 forbidden`, `422 unprocessable_entity` (`code: "channel_full"`).
 
 ---
 

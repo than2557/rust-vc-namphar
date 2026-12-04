@@ -4,9 +4,9 @@ mod routes;
 
 use std::sync::Arc;
 
-use rusttalk_config::AppConfig;
-use rusttalk_core::AppState;
-use rusttalk_security::JwtKeys;
+use namphar_vc_config::AppConfig;
+use namphar_vc_core::AppState;
+use namphar_vc_security::JwtKeys;
 use tracing_subscriber::EnvFilter;
 
 #[tokio::main]
@@ -24,8 +24,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let config = AppConfig::from_env()?;
     let bind_address = config.bind_address.clone();
 
-    let pool = rusttalk_database::create_pool(&config.database_url).await?;
-    rusttalk_database::run_migrations(&pool).await?;
+    let pool = namphar_vc_database::create_pool(&config.database_url).await?;
+    namphar_vc_database::run_migrations(&pool).await?;
     tracing::info!("database migrations applied");
 
     let jwt_keys = JwtKeys::from_secret(config.jwt_secret.as_bytes())
@@ -35,13 +35,13 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         pool,
         jwt_keys,
         config: Arc::new(config),
-        connections: Arc::new(rusttalk_signaling::ConnectionRegistry::new()),
+        connections: Arc::new(namphar_vc_signaling::ConnectionRegistry::new()),
     };
 
     let app = routes::build_router(state);
 
     let listener = tokio::net::TcpListener::bind(&bind_address).await?;
-    tracing::info!(address = %bind_address, "rusttalk-api-server listening");
+    tracing::info!(address = %bind_address, "namphar-vc-api-server listening");
     axum::serve(listener, app).await?;
 
     Ok(())

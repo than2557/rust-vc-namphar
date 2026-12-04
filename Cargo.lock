@@ -2737,6 +2737,186 @@ dependencies = [
 ]
 
 [[package]]
+name = "namphar-vc-api-server"
+version = "0.1.0"
+dependencies = [
+ "axum",
+ "axum-extra",
+ "dotenvy",
+ "futures-util",
+ "namphar-vc-auth",
+ "namphar-vc-common",
+ "namphar-vc-config",
+ "namphar-vc-core",
+ "namphar-vc-database",
+ "namphar-vc-messaging",
+ "namphar-vc-protocol",
+ "namphar-vc-security",
+ "namphar-vc-signaling",
+ "namphar-vc-voice",
+ "serde",
+ "serde_json",
+ "sqlx",
+ "thiserror 2.0.21",
+ "time",
+ "tokio",
+ "tower",
+ "tower-http 0.7.1",
+ "tracing",
+ "tracing-subscriber",
+ "uuid",
+]
+
+[[package]]
+name = "namphar-vc-auth"
+version = "0.1.0"
+dependencies = [
+ "namphar-vc-common",
+ "namphar-vc-core",
+ "namphar-vc-database",
+ "namphar-vc-protocol",
+ "namphar-vc-security",
+ "serde",
+ "sqlx",
+ "thiserror 2.0.21",
+ "time",
+ "tokio",
+ "tracing",
+ "uuid",
+]
+
+[[package]]
+name = "namphar-vc-common"
+version = "0.1.0"
+dependencies = [
+ "base64 0.23.1",
+ "serde",
+ "time",
+ "uuid",
+]
+
+[[package]]
+name = "namphar-vc-config"
+version = "0.1.0"
+dependencies = [
+ "thiserror 2.0.21",
+]
+
+[[package]]
+name = "namphar-vc-core"
+version = "0.1.0"
+dependencies = [
+ "namphar-vc-common",
+ "namphar-vc-config",
+ "namphar-vc-database",
+ "namphar-vc-security",
+ "namphar-vc-signaling",
+ "serde",
+ "sqlx",
+ "thiserror 2.0.21",
+ "uuid",
+]
+
+[[package]]
+name = "namphar-vc-database"
+version = "0.1.0"
+dependencies = [
+ "namphar-vc-common",
+ "sqlx",
+ "thiserror 2.0.21",
+ "time",
+ "tokio",
+ "tracing",
+]
+
+[[package]]
+name = "namphar-vc-desktop"
+version = "0.1.0"
+dependencies = [
+ "keyring",
+ "serde",
+ "serde_json",
+ "tauri",
+ "tauri-build",
+ "tauri-plugin-notification",
+ "tauri-plugin-single-instance",
+ "thiserror 2.0.21",
+]
+
+[[package]]
+name = "namphar-vc-messaging"
+version = "0.1.0"
+dependencies = [
+ "namphar-vc-common",
+ "namphar-vc-core",
+ "namphar-vc-database",
+ "namphar-vc-protocol",
+ "sqlx",
+ "thiserror 2.0.21",
+ "time",
+ "tokio",
+ "tracing",
+ "uuid",
+]
+
+[[package]]
+name = "namphar-vc-protocol"
+version = "0.1.0"
+dependencies = [
+ "namphar-vc-common",
+ "serde",
+ "serde_json",
+ "time",
+ "uuid",
+]
+
+[[package]]
+name = "namphar-vc-security"
+version = "0.1.0"
+dependencies = [
+ "argon2",
+ "base64 0.23.1",
+ "hex",
+ "jsonwebtoken",
+ "rand 0.10.4",
+ "serde",
+ "sha2",
+ "thiserror 2.0.21",
+ "time",
+ "uuid",
+]
+
+[[package]]
+name = "namphar-vc-signaling"
+version = "0.1.0"
+dependencies = [
+ "namphar-vc-common",
+ "namphar-vc-protocol",
+ "serde_json",
+ "thiserror 2.0.21",
+ "tokio",
+]
+
+[[package]]
+name = "namphar-vc-voice"
+version = "0.1.0"
+dependencies = [
+ "base64 0.23.1",
+ "hmac",
+ "namphar-vc-common",
+ "namphar-vc-config",
+ "namphar-vc-core",
+ "namphar-vc-database",
+ "namphar-vc-protocol",
+ "sha1 0.11.0",
+ "sqlx",
+ "thiserror 2.0.21",
+ "time",
+ "tokio",
+ "tracing",
+]
+
+[[package]]
 name = "ndk"
 version = "0.9.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3763,186 +3943,6 @@ dependencies = [
  "ring",
  "rustls-pki-types",
  "untrusted",
-]
-
-[[package]]
-name = "rusttalk-api-server"
-version = "0.1.0"
-dependencies = [
- "axum",
- "axum-extra",
- "dotenvy",
- "futures-util",
- "rusttalk-auth",
- "rusttalk-common",
- "rusttalk-config",
- "rusttalk-core",
- "rusttalk-database",
- "rusttalk-messaging",
- "rusttalk-protocol",
- "rusttalk-security",
- "rusttalk-signaling",
- "rusttalk-voice",
- "serde",
- "serde_json",
- "sqlx",
- "thiserror 2.0.21",
- "time",
- "tokio",
- "tower",
- "tower-http 0.7.1",
- "tracing",
- "tracing-subscriber",
- "uuid",
-]
-
-[[package]]
-name = "rusttalk-auth"
-version = "0.1.0"
-dependencies = [
- "rusttalk-common",
- "rusttalk-core",
- "rusttalk-database",
- "rusttalk-protocol",
- "rusttalk-security",
- "serde",
- "sqlx",
- "thiserror 2.0.21",
- "time",
- "tokio",
- "tracing",
- "uuid",
-]
-
-[[package]]
-name = "rusttalk-common"
-version = "0.1.0"
-dependencies = [
- "base64 0.23.1",
- "serde",
- "time",
- "uuid",
-]
-
-[[package]]
-name = "rusttalk-config"
-version = "0.1.0"
-dependencies = [
- "thiserror 2.0.21",
-]
-
-[[package]]
-name = "rusttalk-core"
-version = "0.1.0"
-dependencies = [
- "rusttalk-common",
- "rusttalk-config",
- "rusttalk-database",
- "rusttalk-security",
- "rusttalk-signaling",
- "serde",
- "sqlx",
- "thiserror 2.0.21",
- "uuid",
-]
-
-[[package]]
-name = "rusttalk-database"
-version = "0.1.0"
-dependencies = [
- "rusttalk-common",
- "sqlx",
- "thiserror 2.0.21",
- "time",
- "tokio",
- "tracing",
-]
-
-[[package]]
-name = "rusttalk-desktop"
-version = "0.1.0"
-dependencies = [
- "keyring",
- "serde",
- "serde_json",
- "tauri",
- "tauri-build",
- "tauri-plugin-notification",
- "tauri-plugin-single-instance",
- "thiserror 2.0.21",
-]
-
-[[package]]
-name = "rusttalk-messaging"
-version = "0.1.0"
-dependencies = [
- "rusttalk-common",
- "rusttalk-core",
- "rusttalk-database",
- "rusttalk-protocol",
- "sqlx",
- "thiserror 2.0.21",
- "time",
- "tokio",
- "tracing",
- "uuid",
-]
-
-[[package]]
-name = "rusttalk-protocol"
-version = "0.1.0"
-dependencies = [
- "rusttalk-common",
- "serde",
- "serde_json",
- "time",
- "uuid",
-]
-
-[[package]]
-name = "rusttalk-security"
-version = "0.1.0"
-dependencies = [
- "argon2",
- "base64 0.23.1",
- "hex",
- "jsonwebtoken",
- "rand 0.10.4",
- "serde",
- "sha2",
- "thiserror 2.0.21",
- "time",
- "uuid",
-]
-
-[[package]]
-name = "rusttalk-signaling"
-version = "0.1.0"
-dependencies = [
- "rusttalk-common",
- "rusttalk-protocol",
- "serde_json",
- "thiserror 2.0.21",
- "tokio",
-]
-
-[[package]]
-name = "rusttalk-voice"
-version = "0.1.0"
-dependencies = [
- "base64 0.23.1",
- "hmac",
- "rusttalk-common",
- "rusttalk-config",
- "rusttalk-core",
- "rusttalk-database",
- "rusttalk-protocol",
- "sha1 0.11.0",
- "sqlx",
- "thiserror 2.0.21",
- "time",
- "tokio",
- "tracing",
 ]
 
 [[package]]

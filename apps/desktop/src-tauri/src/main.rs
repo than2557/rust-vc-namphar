@@ -20,5 +20,5 @@ fn main() {
             commands::secure_storage::delete_secret,
         ])
         .run(tauri::generate_context!())
-        .expect("error while running RustTalk");
+        .expect("error while running Namphar VC");
 }

@@ -1,4 +1,4 @@
-use rusttalk_common::Id;
+use namphar_vc_common::Id;
 use sqlx::PgPool;
 use time::OffsetDateTime;
 
@@ -71,7 +71,7 @@ impl<'a> MessageRepository<'a> {
     /// Keyset-paginated history, newest first. `before` is `None` for the
     /// most recent page; otherwise only messages strictly older than the
     /// given `(created_at, id)` cursor are returned (see
-    /// `rusttalk_common::pagination`).
+    /// `namphar_vc_common::pagination`).
     pub async fn list_before(
         &self,
         conversation_id: Id,

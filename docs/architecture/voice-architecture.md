@@ -1,15 +1,16 @@
-# RustTalk — Voice Architecture
+# Namphar VC — Voice Architecture
 
-RustTalk supports two distinct voice call topologies, chosen based on participant count.
+Namphar VC supports two distinct voice call topologies, chosen based on participant count.
 Both share the principle that **the Rust backend is never in the media path** — it only
 ever handles signaling, authorization, and lifecycle bookkeeping.
 
-| | 1:1 Calls | Group Voice Rooms |
+| | 1:1 Calls | Group Voice Channels |
 |---|---|---|
 | Topology | Peer-to-peer (WebRTC) | SFU (LiveKit) |
-| Participant cap | 2 | 20 |
+| Participant cap | 2 | 20 per channel |
+| Lifecycle | Ephemeral (ringing → accepted → ended) | Persistent (a server-owned channel that always exists, joined/left freely) |
 | Media path | Direct between the two clients (optionally relayed through Coturn TURN) | Each client ⇄ LiveKit SFU |
-| Backend's role | Relay SDP/ICE over WebSocket only | Issue short-lived LiveKit JWTs; track room membership |
+| Backend's role | Relay SDP/ICE over WebSocket only | Issue short-lived LiveKit JWTs; track channel membership and broadcast live presence |
 | NAT traversal | STUN + TURN (Coturn) | Handled by LiveKit's own ICE/TURN stack (can also front with Coturn) |
 | Codec | Opus | Opus |
 | Encryption in transit | DTLS-SRTP | DTLS-SRTP (LiveKit-managed) |
@@ -22,7 +23,7 @@ For a two-party call, routing media through any server — even one the operator
 controls — adds latency, bandwidth cost, and a single point of failure for no real
 benefit. WebRTC's native design goal is exactly this case: two browsers/webviews that
 can usually reach each other directly (or via one TURN relay hop when direct connectivity
-is blocked by NAT/firewall) negotiate a secure media session themselves. RustTalk uses
+is blocked by NAT/firewall) negotiate a secure media session themselves. Namphar VC uses
 this directly: **the backend is a signaling relay only.**
 
 ### 1.2 Components
@@ -96,31 +97,50 @@ handlers for `webrtc.offer`/`webrtc.answer`/`webrtc.ice_candidate` treat the `sd
 `candidate` fields as opaque strings to validate for size/shape and route to the correct
 peer by `call_id` — never to parse for media purposes.
 
-## 2. Group Voice (Voice Rooms via LiveKit SFU)
+## 2. Group Voice (Persistent Voice Channels via LiveKit SFU)
 
-### 2.1 Why an SFU for group calls
+### 2.1 TS3-style persistent channels, not ad-hoc rooms
+
+Group voice is modeled on **TeamSpeak/Discord-style persistent channels**, not on a
+"place a call" / meeting-room model: each `server` (`docs/database/erd.md` §5) has a
+standing list of voice channels, created by the server owner, that always exist — a
+channel with zero members is still listed and still joinable, exactly as in TS3. Joining
+is a single, immediate action gated only by server membership; there is no
+ringing/accept step for group channels (that lifecycle is specific to 1:1 calls, §1).
+Critically, **channel membership is visible to every server member before they join** —
+the channel list itself shows who is currently in each channel, live, which is the
+defining TS3 UX this design targets (see §2.3's presence broadcast).
+
+This is an application-level lifecycle choice built on top of LiveKit, not a change to
+the underlying media technology: ADR-0007 (LiveKit SFU) is unaffected. An earlier design
+had any user create a one-off `voice_room` on demand; that ad-hoc flow is explicitly
+superseded by this persistent-channel model for this phase (see `docs/roadmap.md`
+Phase 4's design note). A lightweight ad-hoc group-call flow outside a server may be
+revisited later but is out of scope here.
+
+### 2.2 Why an SFU for group calls
 
 Full-mesh P2P does not scale past a handful of participants (each peer would need N-1
-simultaneous outbound encodes). RustTalk instead uses **LiveKit**, an open-source SFU, for
-any voice room with more than two participants. Every client sends one encoded Opus
-stream up to LiveKit and receives one stream per other active speaker back down — LiveKit
-does the fan-out, not the Rust backend and not the clients themselves.
+simultaneous outbound encodes). Namphar VC instead uses **LiveKit**, an open-source SFU, for
+every voice channel. Every client sends one encoded Opus stream up to LiveKit and
+receives one stream per other active speaker back down — LiveKit does the fan-out, not
+the Rust backend and not the clients themselves.
 
-### 2.2 Participant cap
+### 2.3 Participant cap
 
-Voice rooms are capped at **20 concurrent participants**. This cap is enforced
-server-side in `crates/voice` (a `POST /voice/rooms/{room_id}/join` request is rejected
-once the room's member count reaches 20) — it is not merely a UI suggestion in the
-client. The cap exists to bound both the LiveKit resource footprint per room and, more
-importantly, realistic voice-UX legibility (active-speaker UI, per-participant mute
-controls) at the target deployment scale (Phase 4 explicitly tests this ceiling, see
+Voice channels are capped at **20 concurrent participants each**. This cap is enforced
+server-side in `crates/voice` (a `POST /voice/channels/{channel_id}/join` request is
+rejected once the channel's member count reaches 20) — it is not merely a UI suggestion
+in the client. The cap exists to bound both the LiveKit resource footprint per channel
+and, more importantly, realistic voice-UX legibility (active-speaker UI, per-participant
+mute controls) at the target deployment scale (Phase 4 explicitly tests this ceiling, see
 `docs/roadmap.md`).
 
-### 2.3 The backend never sees the LiveKit API secret
+### 2.4 The backend never sees the LiveKit API secret
 
 LiveKit's own access control model uses a server API key/secret pair to *sign* JWT
-access tokens; anyone holding a valid signed token can join the room/permissions it
-grants, but the API secret itself is never transmitted to clients. RustTalk's division of
+access tokens; anyone holding a valid signed token can join the channel/permissions it
+grants, but the API secret itself is never transmitted to clients. Namphar VC's division of
 responsibility:
 
 - The LiveKit **API key + secret** live only in the Rust backend's configuration
@@ -129,99 +149,127 @@ responsibility:
   tokens with the `livekit-api` server SDK (or an equivalent JWT-construction routine
   following LiveKit's token spec).
 - The **desktop client never holds the secret** and never talks to the LiveKit server
-  API directly for authorization. It calls `POST /api/v1/voice/rooms/{room_id}/token` on
-  the Rust backend, which:
-  1. Verifies the caller is authenticated and is (or is allowed to become) a member of
-     `room_id` (server-side permission check — never trusting a client-asserted role).
-  2. Mints a LiveKit access token scoped to that specific room name and participant
-     identity, with an explicit **short expiry** (on the order of tens of seconds to a
-     few minutes — just long enough to complete the LiveKit connection handshake) and
-     only the grants the participant needs (`roomJoin`, `canPublish`, `canSubscribe`, and
-     `canPublish: false` / publish-disabled variants for any future "listen only" mode).
+  API directly for authorization. It calls `POST /api/v1/voice/channels/{channel_id}/token`
+  on the Rust backend, which:
+  1. Verifies the caller is authenticated and is a member of the `server` that owns
+     `channel_id` (server-side permission check — never trusting a client-asserted role).
+  2. Mints a LiveKit access token scoped to that specific channel's SFU room name and
+     participant identity, with an explicit **short expiry** (on the order of tens of
+     seconds to a few minutes — just long enough to complete the LiveKit connection
+     handshake) and only the grants the participant needs (`roomJoin`, `canPublish`,
+     `canSubscribe`, and `canPublish: false` / publish-disabled variants for any future
+     "listen only" mode).
   3. Returns that token to the client in the REST response.
 - The client then connects directly to the **LiveKit WebSocket/HTTP endpoint** (reached
   through Caddy's passthrough routing, see `docs/architecture/deployment.md`) using the
   LiveKit client SDK, presenting the short-lived token. From this point, media flows
   between the client and LiveKit directly; the Rust backend is not involved again until
-  the client later calls `leave`/the room lifecycle changes.
+  the client later calls `leave`/disconnects.
+
+### 2.5 Live channel presence (the TS3 "see before you join" property)
+
+Unlike a call, a voice channel's membership must be visible to server members who have
+not joined it, so the channel list can show live avatars/speaking state per channel. This
+reuses `crates/signaling`'s existing per-user fan-out (the same mechanism that pushes
+`message.created` to conversation members, see `docs/api/websocket-events.md`), but with
+the **audience being every member of the owning `server`**, not just the channel's
+current occupants: `voice.channel.member_joined`/`member_left`/`member_updated` are
+broadcast to the full `server_members` set, computed the same way a `message.created`
+broadcast resolves `conversation_members`. A member only needs to have the server's
+channel list open (any view of it) to see live presence — joining the channel itself is
+not a prerequisite for seeing who else is in it.
 
 ```mermaid
 sequenceDiagram
-    participant C as Client
+    participant Owner as Server Owner
+    participant S1 as Member A (not in channel)
+    participant S2 as Member B
     participant BE as Rust Backend (crates/voice)
     participant LK as LiveKit SFU
 
-    C->>BE: POST /voice/rooms {name}
-    BE->>BE: create voice_room row, assign creator as owner
-    BE-->>C: 201 {room_id}
+    Owner->>BE: POST /servers/{id}/channels {name}
+    BE->>BE: create voice_channels row (persistent, server-scoped)
+    BE-->>Owner: 201 {channel_id}
+    BE-->>S1: WS push voice.channel.created (channel list updates for every member)
 
-    C->>BE: POST /voice/rooms/{room_id}/token
-    BE->>BE: authz check: can this user join this room?
-    BE->>BE: mint short-lived LiveKit JWT\n(signed with server-only API secret,\nscoped to room_id + participant identity)
-    BE-->>C: 200 {token, livekit_ws_url}
+    S2->>BE: POST /voice/channels/{channel_id}/token
+    BE->>BE: authz check: is this user a member of the owning server?
+    BE->>BE: mint short-lived LiveKit JWT\n(signed with server-only API secret,\nscoped to channel_id + participant identity)
+    BE-->>S2: 200 {token, livekit_ws_url}
+    BE->>BE: upsert voice_channel_members row for S2
 
-    C->>LK: Connect (WSS) with token
+    S2->>LK: Connect (WSS) with token
     LK->>LK: verify token signature + room grants
-    LK-->>C: Connected, joined room
-    Note over C,LK: Opus audio published/subscribed via SFU.\nRust backend not in this media path.
-    LK-->>BE: webhook/event: participant joined (optional,\nused to reconcile voice_room_members)
-    BE-->>C: WS push: voice.room.joined / voice.member.updated (to other members)
+    LK-->>S2: Connected, joined channel
+    Note over S2,LK: Opus audio published/subscribed via SFU.\nRust backend not in this media path.
+    LK-->>BE: webhook/event: participant joined (optional,\nused to reconcile voice_channel_members)
+    BE-->>S1: WS push voice.channel.member_joined (S1 sees S2 appear in the\nchannel list — without having joined it)
 
-    C->>BE: POST /voice/rooms/{room_id}/leave
-    BE->>BE: update voice_room_members, decrement count
-    BE-->>C: WS push: voice.room.left (to other members)
+    S2->>BE: POST /voice/channels/{channel_id}/leave
+    BE->>BE: delete voice_channel_members row\n(voice_channels row itself is NOT deleted — stays listed at 0 members)
+    BE-->>S1: WS push voice.channel.member_left
 ```
 
-### 2.4 SFU adapter interface (swappable SFU)
+### 2.6 SFU adapter interface (swappable SFU)
 
 Because LiveKit is a locked choice today (ADR-0007) but SFU technology is an area that
-evolves, `crates/voice` isolates all LiveKit-specific calls behind a narrow trait:
+evolves, `crates/voice` isolates all LiveKit-specific calls behind a narrow trait. The
+trait's own shape is unchanged by the persistent-channel redesign — only *when* each
+method is called changes (`ensure_room` now happens at channel creation time, not
+per-join; see §2.5's diagram):
 
 ```rust
 /// Implemented once today by a LiveKit-backed adapter; any future SFU
 /// swap only needs a new implementation of this trait, not changes to
-/// call-control logic, REST handlers, or the WS event surface.
+/// channel-control logic, REST handlers, or the WS event surface.
 #[async_trait]
 pub trait SfuAdapter: Send + Sync {
-    /// Mint a short-lived access token scoped to one room + participant.
-    async fn mint_room_token(
+    /// Mint a short-lived access token scoped to one channel + participant.
+    async fn mint_channel_token(
         &self,
-        room: &RoomName,
+        channel: &ChannelName,
         participant: &ParticipantIdentity,
         grants: ParticipantGrants,
         ttl: Duration,
     ) -> Result<SfuToken, VoiceError>;
 
-    /// Ensure a room exists on the SFU side (idempotent) and return its
-    /// SFU-facing connection URL (e.g. for clients to dial into).
-    async fn ensure_room(&self, room: &RoomName) -> Result<SfuRoomHandle, VoiceError>;
+    /// Ensure a channel's SFU room exists (idempotent) and return its
+    /// SFU-facing connection URL. Called when the channel is created
+    /// (pre-provisioned so it's instantly joinable), and is safe to call
+    /// again on join for resilience since it is idempotent.
+    async fn ensure_room(&self, channel: &ChannelName) -> Result<SfuRoomHandle, VoiceError>;
 
     /// Forcibly remove a participant (used for moderation/kick).
     async fn remove_participant(
         &self,
-        room: &RoomName,
+        channel: &ChannelName,
         participant: &ParticipantIdentity,
     ) -> Result<(), VoiceError>;
 
-    /// Tear down a room (e.g. last member left, or admin force-close).
-    async fn close_room(&self, room: &RoomName) -> Result<(), VoiceError>;
+    /// Tear down a channel's SFU room (used only when the channel itself is
+    /// deleted by its owner — NOT when the last member merely leaves, since
+    /// persistent channels stay listed at 0 members).
+    async fn close_room(&self, channel: &ChannelName) -> Result<(), VoiceError>;
 }
 ```
 
 `crates/voice`'s REST/WS handlers, the 20-participant cap enforcement, and
-`voice_rooms`/`voice_room_members` persistence all depend on `dyn SfuAdapter`, never on
-the concrete LiveKit client type. Swapping SFUs later (e.g. to a self-built or different
-open-source SFU) means writing a new adapter implementation and changing one dependency
-wire-up in `services/api-server`'s composition root — no change to the database schema,
-REST contract, or WebSocket event surface is implied by an SFU swap.
+`voice_channels`/`voice_channel_members` persistence all depend on `dyn SfuAdapter`, never
+on the concrete LiveKit client type. Swapping SFUs later (e.g. to a self-built or
+different open-source SFU) means writing a new adapter implementation and changing one
+dependency wire-up in `services/api-server`'s composition root — no change to the
+database schema, REST contract, or WebSocket event surface is implied by an SFU swap.
 
-### 2.5 Moderation hooks
+### 2.7 Moderation hooks
 
-`remove_participant` and `close_room` back the moderation actions exposed to room
-owners/permitted roles (kick from voice room, force-close an empty/abandoned room) that
-Phase 4 of the roadmap calls out; these are server-enforced (the backend calls the SFU
-adapter after its own permission check — a client cannot ask LiveKit directly to remove
-another participant).
+`remove_participant` backs the moderation action exposed to a server owner (kick from a
+voice channel) that Phase 4 of the roadmap calls out, and `close_room` backs channel
+deletion (which force-closes any active SFU session for it) — these are server-enforced
+(the backend calls the SFU adapter after its own permission check — a client cannot ask
+LiveKit directly to remove another participant). Phase 4 gates both to
+`servers.owner_id` only; the full per-server roles/permissions model
+(`docs/database/erd.md` §5) that would let a non-owner moderator do the same is deferred
+to Phase 6.
 
 ## 3. Audio Pipeline Notes
 
@@ -240,7 +288,7 @@ webview** that Tauri hosts:
 
 This is the **locked default for the phases covered by this spec**: reuse the webview's
 own, already-hardened WebRTC stack rather than building a native audio pipeline from
-scratch. It minimizes the amount of platform-specific native audio code RustTalk must
+scratch. It minimizes the amount of platform-specific native audio code Namphar VC must
 own and maintain, at the cost of being bound to whatever WebRTC feature set/quality each
 webview engine ships.
 
@@ -261,7 +309,7 @@ future ADR, not a locked decision today; see `docs/architecture/decisions.md`).
 On Linux, the actual audio device I/O underneath the webview's WebRTC stack goes through
 whichever system audio server is present: **PipeWire** (the modern default on current
 major distributions, typically with PulseAudio-compatible and JACK-compatible shims) or
-**PulseAudio**/**ALSA** directly on older or minimal systems. RustTalk does not write its
+**PulseAudio**/**ALSA** directly on older or minimal systems. Namphar VC does not write its
 own ALSA/PipeWire bindings in the phases covered here — device enumeration and routing
 are handled by the webview engine and the underlying OS audio stack, consistent with
 §3.1/§3.2. The Tauri shell may still need a thin native helper to enumerate

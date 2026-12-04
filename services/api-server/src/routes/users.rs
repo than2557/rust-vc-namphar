@@ -6,9 +6,9 @@
 
 use axum::Json;
 use axum::extract::{Query, State};
-use rusttalk_core::{AppError, AppState};
-use rusttalk_database::repositories::UserRepository;
-use rusttalk_protocol::rest::user::{PublicUserDto, UserLookupQuery};
+use namphar_vc_core::{AppError, AppState};
+use namphar_vc_database::repositories::UserRepository;
+use namphar_vc_protocol::rest::user::{PublicUserDto, UserLookupQuery};
 
 use crate::error::ApiError;
 use crate::extractors::AuthUser;
