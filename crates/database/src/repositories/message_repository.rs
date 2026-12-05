@@ -68,10 +68,49 @@ impl<'a> MessageRepository<'a> {
         .await
     }
 
+    /// Edits a not-yet-deleted message's content and sets `edited_at`.
+    pub async fn update_content(&self, id: Id, content: &str) -> Result<Message, sqlx::Error> {
+        sqlx::query_as!(
+            Message,
+            r#"
+            UPDATE messages
+            SET content = $2, edited_at = now()
+            WHERE id = $1 AND deleted_at IS NULL
+            RETURNING id, conversation_id, sender_id, reply_to_message_id, message_type,
+                      content, edited_at, deleted_at, created_at
+            "#,
+            id,
+            content,
+        )
+        .fetch_one(self.pool)
+        .await
+    }
+
+    /// Soft-deletes a message: sets `deleted_at` and clears `content`, so the
+    /// body is actually gone from the database rather than merely hidden —
+    /// the row (and thus the tombstone) stays for history (`docs/database/erd.md` §7).
+    pub async fn soft_delete(&self, id: Id) -> Result<Message, sqlx::Error> {
+        sqlx::query_as!(
+            Message,
+            r#"
+            UPDATE messages
+            SET deleted_at = now(), content = NULL
+            WHERE id = $1 AND deleted_at IS NULL
+            RETURNING id, conversation_id, sender_id, reply_to_message_id, message_type,
+                      content, edited_at, deleted_at, created_at
+            "#,
+            id,
+        )
+        .fetch_one(self.pool)
+        .await
+    }
+
     /// Keyset-paginated history, newest first. `before` is `None` for the
     /// most recent page; otherwise only messages strictly older than the
     /// given `(created_at, id)` cursor are returned (see
-    /// `namphar_vc_common::pagination`).
+    /// `namphar_vc_common::pagination`). Includes soft-deleted messages —
+    /// deleted messages render as a tombstone for participants who'd already
+    /// seen them (`docs/database/erd.md` §7), not a hard gap in history.
     pub async fn list_before(
         &self,
         conversation_id: Id,
@@ -87,7 +126,6 @@ impl<'a> MessageRepository<'a> {
                            content, edited_at, deleted_at, created_at
                     FROM messages
                     WHERE conversation_id = $1
-                      AND deleted_at IS NULL
                       AND (created_at, id) < ($2, $3)
                     ORDER BY created_at DESC, id DESC
                     LIMIT $4
@@ -107,7 +145,7 @@ impl<'a> MessageRepository<'a> {
                     SELECT id, conversation_id, sender_id, reply_to_message_id, message_type,
                            content, edited_at, deleted_at, created_at
                     FROM messages
-                    WHERE conversation_id = $1 AND deleted_at IS NULL
+                    WHERE conversation_id = $1
                     ORDER BY created_at DESC, id DESC
                     LIMIT $2
                     "#,
@@ -124,7 +162,9 @@ impl<'a> MessageRepository<'a> {
     /// belongs to, oldest first — the reconnect/offline-sync catch-up query
     /// (`docs/api/websocket-events.md` §7). Capped at `limit + 1` so the
     /// caller can tell whether the result was truncated without a second
-    /// COUNT query.
+    /// COUNT query. Includes soft-deleted messages, same as `list_before`,
+    /// so a client that reconnects sees the same tombstones a client that
+    /// stayed connected would have gotten via `message.deleted`.
     pub async fn list_since_for_user(
         &self,
         user_id: Id,
@@ -139,7 +179,7 @@ impl<'a> MessageRepository<'a> {
             FROM messages m
             INNER JOIN conversation_members cm
                 ON cm.conversation_id = m.conversation_id AND cm.user_id = $1
-            WHERE m.created_at > $2 AND m.deleted_at IS NULL
+            WHERE m.created_at > $2
             ORDER BY m.created_at ASC, m.id ASC
             LIMIT $3
             "#,

@@ -15,7 +15,15 @@ export interface ConversationDto {
   created_at: string;
   last_message_at: string | null;
   unread_count: number;
+  member_count: number;
   other_user: ConversationMemberDto | null;
+}
+
+export interface ConversationMembershipDto {
+  user_id: string;
+  username: string;
+  role: string;
+  joined_at: string;
 }
 
 export interface MessageDto {
@@ -24,6 +32,7 @@ export interface MessageDto {
   sender_id: string | null;
   body: string | null;
   is_edited: boolean;
+  is_deleted: boolean;
   created_at: string;
 }
 

@@ -52,8 +52,24 @@ pub fn build_router(state: AppState, sfu: Arc<dyn SfuAdapter>) -> Router {
             get(conversations::list_conversations).post(conversations::create_conversation),
         )
         .route(
+            "/conversations/{conversation_id}",
+            get(conversations::get_conversation),
+        )
+        .route(
+            "/conversations/{conversation_id}/members",
+            get(conversations::list_members).post(conversations::add_member),
+        )
+        .route(
+            "/conversations/{conversation_id}/members/{user_id}",
+            axum::routing::delete(conversations::remove_member),
+        )
+        .route(
             "/conversations/{conversation_id}/messages",
             get(conversations::list_messages).post(conversations::send_message),
+        )
+        .route(
+            "/messages/{message_id}",
+            axum::routing::patch(conversations::edit_message).delete(conversations::delete_message),
         )
         .route("/users/lookup", get(users::lookup_user))
         .route("/voice/calls", post(voice::place_call))

@@ -40,9 +40,16 @@ export function ChatScreen() {
   const openConversation = useChatStore((s) => s.openConversation);
   const loadOlderMessages = useChatStore((s) => s.loadOlderMessages);
   const sendMessage = useChatStore((s) => s.sendMessage);
+  const editMessage = useChatStore((s) => s.editMessage);
+  const deleteMessage = useChatStore((s) => s.deleteMessage);
   const startDirectConversation = useChatStore(
     (s) => s.startDirectConversation,
   );
+  const createGroupConversation = useChatStore((s) => s.createGroupConversation);
+  const membersByConversation = useChatStore((s) => s.membersByConversation);
+  const loadMembers = useChatStore((s) => s.loadMembers);
+  const addMemberByUsername = useChatStore((s) => s.addMemberByUsername);
+  const removeMember = useChatStore((s) => s.removeMember);
   const sendTyping = useChatStore((s) => s.sendTyping);
   const markRead = useChatStore((s) => s.markRead);
 
@@ -61,6 +68,13 @@ export function ChatScreen() {
   const [newChatUsername, setNewChatUsername] = useState("");
   const [showNewChat, setShowNewChat] = useState(false);
   const [newChatError, setNewChatError] = useState<string | null>(null);
+  const [showNewGroup, setShowNewGroup] = useState(false);
+  const [newGroupName, setNewGroupName] = useState("");
+  const [newGroupUsernames, setNewGroupUsernames] = useState("");
+  const [newGroupError, setNewGroupError] = useState<string | null>(null);
+  const [showMembers, setShowMembers] = useState(false);
+  const [addMemberUsername, setAddMemberUsername] = useState("");
+  const [memberError, setMemberError] = useState<string | null>(null);
   const typingTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => {
@@ -106,6 +120,8 @@ export function ChatScreen() {
 
   async function handleOpenConversation(conversationId: string) {
     if (!accessToken) return;
+    setShowMembers(false);
+    setMemberError(null);
     await openConversation(accessToken, conversationId);
   }
 
@@ -148,6 +164,67 @@ export function ChatScreen() {
     }
   }
 
+  async function handleCreateGroup(e: React.FormEvent) {
+    e.preventDefault();
+    const usernames = newGroupUsernames
+      .split(",")
+      .map((u) => u.trim())
+      .filter(Boolean);
+    if (!accessToken || !newGroupName.trim() || usernames.length === 0) return;
+    setNewGroupError(null);
+    try {
+      const conversation = await createGroupConversation(
+        accessToken,
+        newGroupName.trim(),
+        usernames,
+      );
+      setNewGroupName("");
+      setNewGroupUsernames("");
+      setShowNewGroup(false);
+      await handleOpenConversation(conversation.id);
+    } catch (err) {
+      setNewGroupError(
+        err instanceof Error ? err.message : "Could not create group",
+      );
+    }
+  }
+
+  async function handleToggleMembers() {
+    if (!accessToken || !activeConversationId) return;
+    const next = !showMembers;
+    setShowMembers(next);
+    setMemberError(null);
+    if (next) {
+      await loadMembers(accessToken, activeConversationId);
+    }
+  }
+
+  async function handleAddMember(e: React.FormEvent) {
+    e.preventDefault();
+    if (!accessToken || !activeConversationId || !addMemberUsername.trim()) return;
+    setMemberError(null);
+    try {
+      await addMemberByUsername(
+        accessToken,
+        activeConversationId,
+        addMemberUsername.trim(),
+      );
+      setAddMemberUsername("");
+    } catch (err) {
+      setMemberError(err instanceof Error ? err.message : "Could not add member");
+    }
+  }
+
+  async function handleRemoveMember(userId: string) {
+    if (!accessToken || !activeConversationId) return;
+    setMemberError(null);
+    try {
+      await removeMember(accessToken, activeConversationId, userId);
+    } catch (err) {
+      setMemberError(err instanceof Error ? err.message : "Could not remove member");
+    }
+  }
+
   return (
     <div className="flex h-screen bg-neutral-950 text-neutral-100">
       <CallOverlay />
@@ -175,7 +252,7 @@ export function ChatScreen() {
           <ChannelSidebar serverId={view.serverId} />
         ) : (
           <>
-            <div className="border-b border-neutral-800 px-4 py-3">
+            <div className="flex flex-col gap-2 border-b border-neutral-800 px-4 py-3">
               {showNewChat ? (
                 <form
                   onSubmit={(e) => void handleStartConversation(e)}
@@ -213,6 +290,52 @@ export function ChatScreen() {
                   className="w-full rounded-md border border-neutral-700 px-2 py-1 text-xs hover:bg-neutral-900"
                 >
                   + New direct message
+                </button>
+              )}
+
+              {showNewGroup ? (
+                <form
+                  onSubmit={(e) => void handleCreateGroup(e)}
+                  className="flex flex-col gap-2"
+                >
+                  <input
+                    autoFocus
+                    value={newGroupName}
+                    onChange={(e) => setNewGroupName(e.target.value)}
+                    placeholder="group name"
+                    className="rounded-md border border-neutral-700 bg-neutral-900 px-2 py-1 text-sm"
+                  />
+                  <input
+                    value={newGroupUsernames}
+                    onChange={(e) => setNewGroupUsernames(e.target.value)}
+                    placeholder="usernames, comma-separated"
+                    className="rounded-md border border-neutral-700 bg-neutral-900 px-2 py-1 text-sm"
+                  />
+                  {newGroupError && (
+                    <p className="text-xs text-red-400">{newGroupError}</p>
+                  )}
+                  <div className="flex gap-2">
+                    <button
+                      type="submit"
+                      className="flex-1 rounded-md bg-indigo-600 px-2 py-1 text-xs font-medium hover:bg-indigo-500"
+                    >
+                      Create
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setShowNewGroup(false)}
+                      className="rounded-md border border-neutral-700 px-2 py-1 text-xs hover:bg-neutral-900"
+                    >
+                      Cancel
+                    </button>
+                  </div>
+                </form>
+              ) : (
+                <button
+                  onClick={() => setShowNewGroup(true)}
+                  className="w-full rounded-md border border-neutral-700 px-2 py-1 text-xs hover:bg-neutral-900"
+                >
+                  + New group
                 </button>
               )}
             </div>
@@ -257,22 +380,94 @@ export function ChatScreen() {
             <div className="flex items-center justify-between border-b border-neutral-800 px-4 py-3">
               <p className="text-sm font-semibold">
                 {formatConversationLabel(activeConversation)}
+                {activeConversation.kind === "group" && (
+                  <span className="ml-2 text-xs font-normal text-neutral-500">
+                    {activeConversation.member_count} members
+                  </span>
+                )}
               </p>
-              {activeConversation.other_user && (
-                <button
-                  onClick={() => {
-                    const other = activeConversation.other_user;
-                    if (other && callPhase === "idle") {
-                      void startCall(other.id, other.display_name);
-                    }
-                  }}
-                  disabled={callPhase !== "idle"}
-                  className="rounded-md border border-neutral-700 px-3 py-1 text-xs hover:bg-neutral-900 disabled:opacity-50"
-                >
-                  Call
-                </button>
-              )}
+              <div className="flex gap-2">
+                {activeConversation.kind === "group" && (
+                  <button
+                    onClick={() => void handleToggleMembers()}
+                    className="rounded-md border border-neutral-700 px-3 py-1 text-xs hover:bg-neutral-900"
+                  >
+                    {showMembers ? "Hide members" : "Members"}
+                  </button>
+                )}
+                {activeConversation.other_user && (
+                  <button
+                    onClick={() => {
+                      const other = activeConversation.other_user;
+                      if (other && callPhase === "idle") {
+                        void startCall(other.id, other.display_name);
+                      }
+                    }}
+                    disabled={callPhase !== "idle"}
+                    className="rounded-md border border-neutral-700 px-3 py-1 text-xs hover:bg-neutral-900 disabled:opacity-50"
+                  >
+                    Call
+                  </button>
+                )}
+              </div>
             </div>
+            {activeConversation.kind === "group" && showMembers && (
+              <div className="border-b border-neutral-800 bg-neutral-900/50 px-4 py-3 text-sm">
+                {(() => {
+                  const members =
+                    membersByConversation[activeConversation.id] ?? [];
+                  const selfRole = members.find((m) => m.user_id === user?.id)?.role;
+                  const canManage = selfRole === "owner" || selfRole === "admin";
+                  return (
+                    <>
+                      <ul className="flex flex-col gap-1">
+                        {members.map((m) => (
+                          <li
+                            key={m.user_id}
+                            className="flex items-center justify-between text-xs"
+                          >
+                            <span>
+                              {m.username}{" "}
+                              <span className="text-neutral-500">({m.role})</span>
+                            </span>
+                            {canManage && m.role !== "owner" && m.user_id !== user?.id && (
+                              <button
+                                onClick={() => void handleRemoveMember(m.user_id)}
+                                className="text-neutral-500 hover:text-red-400"
+                              >
+                                Remove
+                              </button>
+                            )}
+                          </li>
+                        ))}
+                      </ul>
+                      {canManage && (
+                        <form
+                          onSubmit={(e) => void handleAddMember(e)}
+                          className="mt-2 flex gap-2"
+                        >
+                          <input
+                            value={addMemberUsername}
+                            onChange={(e) => setAddMemberUsername(e.target.value)}
+                            placeholder="username to add"
+                            className="flex-1 rounded-md border border-neutral-700 bg-neutral-900 px-2 py-1 text-xs"
+                          />
+                          <button
+                            type="submit"
+                            className="rounded-md bg-indigo-600 px-2 py-1 text-xs font-medium hover:bg-indigo-500"
+                          >
+                            Add
+                          </button>
+                        </form>
+                      )}
+                      {memberError && (
+                        <p className="mt-1 text-xs text-red-400">{memberError}</p>
+                      )}
+                    </>
+                  );
+                })()}
+              </div>
+            )}
             <MessageThread
               messages={activeMessages}
               currentUserId={user?.id ?? ""}
@@ -281,6 +476,14 @@ export function ChatScreen() {
               onLoadOlder={() => {
                 if (accessToken)
                   void loadOlderMessages(accessToken, activeConversation.id);
+              }}
+              onEditMessage={(messageId, body) => {
+                if (accessToken)
+                  void editMessage(accessToken, activeConversation.id, messageId, body);
+              }}
+              onDeleteMessage={(messageId) => {
+                if (accessToken)
+                  void deleteMessage(accessToken, activeConversation.id, messageId);
               }}
             />
             <form

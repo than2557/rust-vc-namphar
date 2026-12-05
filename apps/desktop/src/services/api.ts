@@ -1,6 +1,7 @@
 import type { ApiErrorBody, AuthResponse, LoginRequest, RegisterRequest, UserDto } from "../types/auth";
 import type {
   ConversationDto,
+  ConversationMembershipDto,
   DataResponse,
   MessageDto,
   PagedResponse,
@@ -116,6 +117,63 @@ export function createDirectConversation(
   });
 }
 
+export function createGroupConversation(
+  accessToken: string,
+  name: string,
+  memberIds: string[],
+): Promise<ConversationDto> {
+  return request<ConversationDto>("/conversations", {
+    method: "POST",
+    headers: { Authorization: `Bearer ${accessToken}` },
+    body: JSON.stringify({ kind: "group", name, member_ids: memberIds }),
+  });
+}
+
+export function getConversation(
+  accessToken: string,
+  conversationId: string,
+): Promise<ConversationDto> {
+  return request<ConversationDto>(`/conversations/${conversationId}`, {
+    headers: { Authorization: `Bearer ${accessToken}` },
+  });
+}
+
+export function listConversationMembers(
+  accessToken: string,
+  conversationId: string,
+): Promise<DataResponse<ConversationMembershipDto>> {
+  return request<DataResponse<ConversationMembershipDto>>(
+    `/conversations/${conversationId}/members`,
+    { headers: { Authorization: `Bearer ${accessToken}` } },
+  );
+}
+
+export function addConversationMember(
+  accessToken: string,
+  conversationId: string,
+  userId: string,
+): Promise<ConversationMembershipDto> {
+  return request<ConversationMembershipDto>(
+    `/conversations/${conversationId}/members`,
+    {
+      method: "POST",
+      headers: { Authorization: `Bearer ${accessToken}` },
+      body: JSON.stringify({ user_id: userId }),
+    },
+  );
+}
+
+export function removeConversationMember(
+  accessToken: string,
+  conversationId: string,
+  userId: string,
+): Promise<void> {
+  return request<void>(`/conversations/${conversationId}/members/${userId}`, {
+    method: "DELETE",
+    headers: { Authorization: `Bearer ${accessToken}` },
+  });
+}
+
 export function listMessages(
   accessToken: string,
   conversationId: string,
@@ -140,6 +198,25 @@ export function sendMessage(
     method: "POST",
     headers: { Authorization: `Bearer ${accessToken}` },
     body: JSON.stringify({ body }),
+  });
+}
+
+export function editMessage(
+  accessToken: string,
+  messageId: string,
+  body: string,
+): Promise<MessageDto> {
+  return request<MessageDto>(`/messages/${messageId}`, {
+    method: "PATCH",
+    headers: { Authorization: `Bearer ${accessToken}` },
+    body: JSON.stringify({ body }),
+  });
+}
+
+export function deleteMessage(accessToken: string, messageId: string): Promise<void> {
+  return request<void>(`/messages/${messageId}`, {
+    method: "DELETE",
+    headers: { Authorization: `Bearer ${accessToken}` },
   });
 }
 

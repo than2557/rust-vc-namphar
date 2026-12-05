@@ -308,7 +308,8 @@ Response `200 OK`:
       "name": null,
       "server_id": null,
       "last_message_at": "2026-03-14T08:19:00Z",
-      "unread_count": 3
+      "unread_count": 3,
+      "member_count": 2
     },
     {
       "id": "018f2001-...",
@@ -316,7 +317,8 @@ Response `200 OK`:
       "name": "project-rusttalk",
       "server_id": "018f1000-...",
       "last_message_at": "2026-03-14T07:55:00Z",
-      "unread_count": 0
+      "unread_count": 0,
+      "member_count": 3
     }
   ]
 }
@@ -351,9 +353,13 @@ Response `201 Created` (or `200 OK` for the direct-conversation dedup case):
   "kind": "direct",
   "name": null,
   "server_id": null,
-  "created_at": "2026-03-14T08:00:00Z"
+  "created_at": "2026-03-14T08:00:00Z",
+  "member_count": 2
 }
 ```
+
+For a server-scoped group (`server_id` set), the caller must already be a member of
+that server (`docs/database/erd.md` §6); otherwise `403 forbidden`.
 
 ### `GET /conversations/{conversation_id}`
 
@@ -382,6 +388,47 @@ Response `200 OK`:
   ]
 }
 ```
+
+Errors: `403 forbidden` (caller is not a member).
+
+### `POST /conversations/{conversation_id}/members`
+
+Add a member to a group conversation. Only an `'owner'` or `'admin'` member may add
+others; direct conversations reject this endpoint entirely (membership is fixed at
+creation). Broadcasts `conversation.member_added` to every member, including the one
+just added.
+
+Request:
+```json
+{ "user_id": "018f1e3d-..." }
+```
+
+Response `201 Created`:
+```json
+{
+  "user_id": "018f1e3d-...",
+  "username": "gopher",
+  "role": "member",
+  "joined_at": "2026-03-14T08:05:00Z"
+}
+```
+
+Errors: `403 forbidden` (caller lacks `'owner'`/`'admin'`, or isn't a member at all),
+`404 not_found` (conversation or target user doesn't exist), `409 conflict` (target is
+already a member), `400 validation_error` (conversation is `kind: "direct"`).
+
+### `DELETE /conversations/{conversation_id}/members/{user_id}`
+
+Remove a member from a group conversation — a member may always remove themselves
+(leave); an `'owner'`/`'admin'` may remove anyone except the `'owner'`. Broadcasts
+`conversation.member_removed` to every member who was in the conversation before the
+removal, including the one removed.
+
+Response `204 No Content`.
+
+Errors: `403 forbidden` (self-removal of the owner aside, caller lacks permission, or
+target is the owner), `404 not_found` (conversation or target membership doesn't exist),
+`400 validation_error` (conversation is `kind: "direct"`).
 
 ---
 

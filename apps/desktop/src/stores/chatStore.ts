@@ -1,7 +1,13 @@
 import { create } from "zustand";
 import * as api from "../services/api";
 import { RealtimeClient } from "../services/realtime";
-import type { ConversationDto, MessageDto, WsEnvelope } from "../types/messaging";
+import { useAuthStore } from "./authStore";
+import type {
+  ConversationDto,
+  ConversationMembershipDto,
+  MessageDto,
+  WsEnvelope,
+} from "../types/messaging";
 
 interface MessageCreatedPayload {
   id: string;
@@ -11,9 +17,37 @@ interface MessageCreatedPayload {
   created_at: string;
 }
 
+interface MessageUpdatedPayload {
+  id: string;
+  body: string | null;
+  is_edited: boolean;
+}
+
+interface MessageDeletedPayload {
+  id: string;
+}
+
 interface TypingPayload {
   is_typing: boolean;
 }
+
+interface MemberAddedPayload {
+  user_id: string;
+  username: string;
+  role: string;
+  joined_at: string;
+  member_count: number;
+}
+
+interface MemberRemovedPayload {
+  user_id: string;
+  member_count: number;
+}
+
+// A fresh `[]` literal as a selector fallback is a new reference on every
+// render, which breaks `useSyncExternalStore`'s change-detection (see the
+// same fix in ChannelSidebar.tsx) — share one stable empty array instead.
+const EMPTY_MEMBERS: ConversationMembershipDto[] = [];
 
 interface ChatState {
   conversations: ConversationDto[];
@@ -21,6 +55,7 @@ interface ChatState {
   messagesByConversation: Record<string, MessageDto[]>;
   nextCursorByConversation: Record<string, string | null>;
   typingByConversation: Record<string, boolean>;
+  membersByConversation: Record<string, ConversationMembershipDto[]>;
   loading: boolean;
   error: string | null;
   realtime: RealtimeClient | null;
@@ -32,7 +67,34 @@ interface ChatState {
   openConversation: (accessToken: string, conversationId: string) => Promise<void>;
   loadOlderMessages: (accessToken: string, conversationId: string) => Promise<void>;
   sendMessage: (accessToken: string, conversationId: string, body: string) => Promise<void>;
+  editMessage: (
+    accessToken: string,
+    conversationId: string,
+    messageId: string,
+    body: string,
+  ) => Promise<void>;
+  deleteMessage: (
+    accessToken: string,
+    conversationId: string,
+    messageId: string,
+  ) => Promise<void>;
   startDirectConversation: (accessToken: string, username: string) => Promise<ConversationDto>;
+  createGroupConversation: (
+    accessToken: string,
+    name: string,
+    usernames: string[],
+  ) => Promise<ConversationDto>;
+  loadMembers: (accessToken: string, conversationId: string) => Promise<void>;
+  addMemberByUsername: (
+    accessToken: string,
+    conversationId: string,
+    username: string,
+  ) => Promise<void>;
+  removeMember: (
+    accessToken: string,
+    conversationId: string,
+    userId: string,
+  ) => Promise<void>;
   sendTyping: (conversationId: string, isTyping: boolean) => void;
   markRead: (conversationId: string, messageId: string) => void;
 }
@@ -43,6 +105,7 @@ export const useChatStore = create<ChatState>((set, get) => ({
   messagesByConversation: {},
   nextCursorByConversation: {},
   typingByConversation: {},
+  membersByConversation: {},
   loading: false,
   error: null,
   realtime: null,
@@ -129,6 +192,30 @@ export const useChatStore = create<ChatState>((set, get) => ({
     }));
   },
 
+  editMessage: async (accessToken, conversationId, messageId, body) => {
+    const updated = await api.editMessage(accessToken, messageId, body);
+    set((state) => ({
+      messagesByConversation: {
+        ...state.messagesByConversation,
+        [conversationId]: (state.messagesByConversation[conversationId] ?? []).map((m) =>
+          m.id === messageId ? updated : m,
+        ),
+      },
+    }));
+  },
+
+  deleteMessage: async (accessToken, conversationId, messageId) => {
+    await api.deleteMessage(accessToken, messageId);
+    set((state) => ({
+      messagesByConversation: {
+        ...state.messagesByConversation,
+        [conversationId]: (state.messagesByConversation[conversationId] ?? []).map((m) =>
+          m.id === messageId ? { ...m, body: null, is_deleted: true } : m,
+        ),
+      },
+    }));
+  },
+
   startDirectConversation: async (accessToken, username) => {
     const otherUser = await api.lookupUser(accessToken, username);
     const conversation = await api.createDirectConversation(accessToken, otherUser.id);
@@ -138,6 +225,67 @@ export const useChatStore = create<ChatState>((set, get) => ({
         : [conversation, ...state.conversations],
     }));
     return conversation;
+  },
+
+  createGroupConversation: async (accessToken, name, usernames) => {
+    const others = await Promise.all(
+      usernames.map((username) => api.lookupUser(accessToken, username)),
+    );
+    const conversation = await api.createGroupConversation(
+      accessToken,
+      name,
+      others.map((u) => u.id),
+    );
+    set((state) => ({
+      conversations: [conversation, ...state.conversations],
+    }));
+    return conversation;
+  },
+
+  loadMembers: async (accessToken, conversationId) => {
+    const response = await api.listConversationMembers(accessToken, conversationId);
+    set((state) => ({
+      membersByConversation: {
+        ...state.membersByConversation,
+        [conversationId]: response.data,
+      },
+    }));
+  },
+
+  addMemberByUsername: async (accessToken, conversationId, username) => {
+    const user = await api.lookupUser(accessToken, username);
+    const membership = await api.addConversationMember(accessToken, conversationId, user.id);
+    // Only touch `membersByConversation` here — `member_count` is left to the
+    // `conversation.member_added` WS broadcast, which the actor (as a
+    // conversation member) always receives too. Adjusting it here as well
+    // raced against that broadcast and double-counted, since both land as
+    // "current value ± 1" rather than one of them setting an absolute value.
+    set((state) => {
+      const existing = state.membersByConversation[conversationId] ?? EMPTY_MEMBERS;
+      // The WS broadcast can land before this REST call resolves and already
+      // have appended the same row — don't append a second time.
+      if (existing.some((m) => m.user_id === membership.user_id)) return {};
+      return {
+        membersByConversation: {
+          ...state.membersByConversation,
+          [conversationId]: [...existing, membership],
+        },
+      };
+    });
+  },
+
+  removeMember: async (accessToken, conversationId, userId) => {
+    await api.removeConversationMember(accessToken, conversationId, userId);
+    // See `addMemberByUsername` above — `member_count` comes from the
+    // `conversation.member_removed` broadcast only.
+    set((state) => ({
+      membersByConversation: {
+        ...state.membersByConversation,
+        [conversationId]: (state.membersByConversation[conversationId] ?? EMPTY_MEMBERS).filter(
+          (m) => m.user_id !== userId,
+        ),
+      },
+    }));
   },
 
   sendTyping: (conversationId, isTyping) => {
@@ -173,6 +321,7 @@ function handleIncomingEnvelope(
         sender_id: payload.author_id,
         body: payload.body,
         is_edited: payload.is_edited,
+        is_deleted: false,
         created_at: payload.created_at,
       };
       let isNewConversation = false;
@@ -210,6 +359,102 @@ function handleIncomingEnvelope(
           });
         }
       }
+      break;
+    }
+    case "conversation.member_added": {
+      const conversationId = envelope.conversation_id;
+      if (!conversationId) return;
+      const payload = envelope.payload as MemberAddedPayload;
+      const hadConversation = get().conversations.some((c) => c.id === conversationId);
+      set((state) => {
+        const existingMembers = state.membersByConversation[conversationId];
+        const nextMembers =
+          existingMembers && !existingMembers.some((m) => m.user_id === payload.user_id)
+            ? [
+                ...existingMembers,
+                {
+                  user_id: payload.user_id,
+                  username: payload.username,
+                  role: payload.role,
+                  joined_at: payload.joined_at,
+                },
+              ]
+            : existingMembers;
+        return {
+          membersByConversation: nextMembers
+            ? { ...state.membersByConversation, [conversationId]: nextMembers }
+            : state.membersByConversation,
+          conversations: state.conversations.map((c) =>
+            c.id === conversationId ? { ...c, member_count: payload.member_count } : c,
+          ),
+        };
+      });
+      // We (or another existing member's view) learned of a group we didn't
+      // have loaded yet — pull the conversation list so it appears in the
+      // sidebar instead of staying invisible.
+      if (!hadConversation) {
+        const token = get().accessToken;
+        if (token) {
+          void api.listConversations(token).then((response) => {
+            set(() => ({ conversations: response.data }));
+          });
+        }
+      }
+      break;
+    }
+    case "conversation.member_removed": {
+      const conversationId = envelope.conversation_id;
+      if (!conversationId) return;
+      const payload = envelope.payload as MemberRemovedPayload;
+      const selfUserId = useAuthStore.getState().user?.id;
+      const wasRemovedSelf = payload.user_id === selfUserId;
+      set((state) => ({
+        membersByConversation: state.membersByConversation[conversationId]
+          ? {
+              ...state.membersByConversation,
+              [conversationId]: state.membersByConversation[conversationId].filter(
+                (m) => m.user_id !== payload.user_id,
+              ),
+            }
+          : state.membersByConversation,
+        conversations: wasRemovedSelf
+          ? state.conversations.filter((c) => c.id !== conversationId)
+          : state.conversations.map((c) =>
+              c.id === conversationId ? { ...c, member_count: payload.member_count } : c,
+            ),
+        activeConversationId:
+          wasRemovedSelf && state.activeConversationId === conversationId
+            ? null
+            : state.activeConversationId,
+      }));
+      break;
+    }
+    case "message.updated": {
+      const conversationId = envelope.conversation_id;
+      if (!conversationId) return;
+      const payload = envelope.payload as MessageUpdatedPayload;
+      set((state) => ({
+        messagesByConversation: {
+          ...state.messagesByConversation,
+          [conversationId]: (state.messagesByConversation[conversationId] ?? []).map((m) =>
+            m.id === payload.id ? { ...m, body: payload.body, is_edited: payload.is_edited } : m,
+          ),
+        },
+      }));
+      break;
+    }
+    case "message.deleted": {
+      const conversationId = envelope.conversation_id;
+      if (!conversationId) return;
+      const payload = envelope.payload as MessageDeletedPayload;
+      set((state) => ({
+        messagesByConversation: {
+          ...state.messagesByConversation,
+          [conversationId]: (state.messagesByConversation[conversationId] ?? []).map((m) =>
+            m.id === payload.id ? { ...m, body: null, is_deleted: true } : m,
+          ),
+        },
+      }));
       break;
     }
     case "message.typing": {

@@ -69,6 +69,7 @@ be introduced without breaking older clients mid-rollout.
 | Connection | `connection.established`, `connection.heartbeat`, `connection.error` |
 | Presence | `presence.online`, `presence.offline`, `presence.updated` |
 | Messaging | `message.created`, `message.updated`, `message.deleted`, `message.delivered`, `message.read`, `message.typing` |
+| Conversation Membership | `conversation.member_added`, `conversation.member_removed` |
 | Calls | `call.incoming`, `call.accepted`, `call.rejected`, `call.ended` |
 | WebRTC Signaling | `webrtc.offer`, `webrtc.answer`, `webrtc.ice_candidate` |
 | Voice Channels | `voice.channel.created`, `voice.channel.deleted`, `voice.channel.member_joined`, `voice.channel.member_left`, `voice.channel.member_updated` |
@@ -246,6 +247,43 @@ checkmark):
 
 Ephemeral — never written to Postgres; the server simply relays (debounced) typing state
 to other conversation members.
+
+### 4.3a Conversation Membership (Phase 5 — group conversations)
+
+#### `conversation.member_added` (server → client)
+
+Broadcast to every member of a group conversation (including the one just added) when
+`POST /conversations/{id}/members` succeeds.
+
+```json
+{
+  "event_type": "conversation.member_added",
+  "conversation_id": "018f2001-...",
+  "sender_id": "018f1e3a-...",
+  "payload": {
+    "user_id": "018f1e3d-...",
+    "username": "gopher",
+    "role": "member",
+    "joined_at": "2026-03-14T08:05:00Z",
+    "member_count": 3
+  }
+}
+```
+
+#### `conversation.member_removed` (server → client)
+
+Broadcast to every member who was in the conversation immediately before the removal
+(including the one removed, so their own client can drop the conversation from its
+list) when `DELETE /conversations/{id}/members/{user_id}` succeeds.
+
+```json
+{
+  "event_type": "conversation.member_removed",
+  "conversation_id": "018f2001-...",
+  "sender_id": "018f1e3a-...",
+  "payload": { "user_id": "018f1e3d-...", "member_count": 2 }
+}
+```
 
 ### 4.4 Calls
 

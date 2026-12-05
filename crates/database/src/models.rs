@@ -71,9 +71,21 @@ pub struct ConversationSummary {
     pub created_at: OffsetDateTime,
     pub last_message_at: Option<OffsetDateTime>,
     pub unread_count: i64,
+    pub member_count: i64,
     pub other_user_id: Option<Id>,
     pub other_username: Option<String>,
     pub other_display_name: Option<String>,
+}
+
+/// A `conversation_members` row joined with the user's identity — what
+/// `GET /conversations/{id}/members` needs (`docs/api/rest-api.md`
+/// §Conversations).
+#[derive(Debug, Clone, sqlx::FromRow)]
+pub struct ConversationMembership {
+    pub user_id: Id,
+    pub username: String,
+    pub role: String,
+    pub joined_at: OffsetDateTime,
 }
 
 /// A 1:1 voice call (Phase 3). `started_at` holds the moment the callee

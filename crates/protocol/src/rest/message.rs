@@ -9,6 +9,7 @@ pub struct MessageDto {
     pub sender_id: Option<Id>,
     pub body: Option<String>,
     pub is_edited: bool,
+    pub is_deleted: bool,
     #[serde(with = "time::serde::rfc3339")]
     pub created_at: OffsetDateTime,
 }
@@ -24,4 +25,9 @@ pub struct MessageHistoryQuery {
     pub limit: Option<u32>,
     #[serde(default)]
     pub before: Option<String>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct EditMessageRequest {
+    pub body: String,
 }

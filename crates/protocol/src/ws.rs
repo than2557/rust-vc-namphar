@@ -62,6 +62,12 @@ pub enum EventType {
     #[serde(rename = "message.typing")]
     MessageTyping,
 
+    // Conversation membership (Phase 5 — group conversations)
+    #[serde(rename = "conversation.member_added")]
+    ConversationMemberAdded,
+    #[serde(rename = "conversation.member_removed")]
+    ConversationMemberRemoved,
+
     // Calls
     #[serde(rename = "call.incoming")]
     CallIncoming,
