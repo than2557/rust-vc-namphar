@@ -102,7 +102,43 @@ pub async fn end_call(
         .send_to_user(other_participant, envelope)
         .await;
 
+    // A ringing call that ends (rather than being explicitly rejected) is a
+    // missed call for the callee — unless the callee is the one who ended
+    // it themselves, in which case they already know.
+    if call.status == "missed" && user.user_id != call.callee_id {
+        notify_missed_call(&state, &call).await?;
+    }
+
     Ok(Json(call))
+}
+
+async fn notify_missed_call(state: &AppState, call: &CallDto) -> Result<(), ApiError> {
+    let Some(notification) = namphar_vc_notifications::notify_missed_call(
+        &state.pool,
+        call.callee_id,
+        call.caller_id,
+        call.id,
+    )
+    .await?
+    else {
+        return Ok(());
+    };
+
+    let envelope = Envelope::new(
+        EventType::NotificationCreated,
+        Some(call.caller_id),
+        json!({
+            "id": notification.id,
+            "kind": notification.kind,
+            "payload": notification.payload,
+            "created_at": namphar_vc_protocol::rfc3339(notification.created_at),
+        }),
+    );
+    state
+        .connections
+        .send_to_user(call.callee_id, envelope)
+        .await;
+    Ok(())
 }
 
 pub async fn get_ice_servers(

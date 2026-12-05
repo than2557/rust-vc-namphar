@@ -4,6 +4,8 @@ version = "0.1.0"
 edition = "2024"
 
 [dependencies]
+async-trait = "0.1.92"
+infer = "0.22.0"
 namphar-vc-common = { version = "0.1.0", path = "../common" }
 namphar-vc-core = { version = "0.1.0", path = "../core" }
 namphar-vc-database = { version = "0.1.0", path = "../database" }

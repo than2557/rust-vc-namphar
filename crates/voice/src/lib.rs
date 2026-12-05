@@ -759,6 +759,7 @@ mod tests {
             turn_listen_port: 3478,
             turn_tls_port: Some(5349),
             turn_credential_ttl_seconds: 3600,
+            attachments_dir: "./data/attachments".into(),
         }
     }
 }

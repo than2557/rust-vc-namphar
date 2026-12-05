@@ -1,3 +1,4 @@
+mod attachment_storage;
 mod error;
 mod extractors;
 mod routes;
@@ -48,6 +49,12 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
     };
 
+    let attachments: Arc<dyn namphar_vc_messaging::AttachmentStorage> = Arc::new(
+        attachment_storage::LocalFsAttachmentStorage::new(config.attachments_dir.clone())
+            .await
+            .map_err(|err| format!("failed to prepare attachments directory: {err}"))?,
+    );
+
     let state = AppState {
         pool,
         jwt_keys,
@@ -55,7 +62,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         connections: Arc::new(namphar_vc_signaling::ConnectionRegistry::new()),
     };
 
-    let app = routes::build_router(state, sfu);
+    let app = routes::build_router(state, sfu, attachments);
 
     let listener = tokio::net::TcpListener::bind(&bind_address).await?;
     tracing::info!(address = %bind_address, "namphar-vc-api-server listening");

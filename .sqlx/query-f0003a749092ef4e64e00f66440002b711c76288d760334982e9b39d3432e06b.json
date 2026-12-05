@@ -1,0 +1,79 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n            INSERT INTO notification_preferences\n                (user_id, mentions_enabled, direct_messages_enabled, calls_enabled)\n            VALUES ($1, $2, $3, $4)\n            ON CONFLICT (user_id) DO UPDATE SET\n                mentions_enabled = EXCLUDED.mentions_enabled,\n                direct_messages_enabled = EXCLUDED.direct_messages_enabled,\n                calls_enabled = EXCLUDED.calls_enabled,\n                updated_at = now()\n            RETURNING user_id, mentions_enabled, direct_messages_enabled, calls_enabled, updated_at\n            ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "user_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "notification_preferences",
+            "name": "user_id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "mentions_enabled",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "notification_preferences",
+            "name": "mentions_enabled"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "direct_messages_enabled",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "notification_preferences",
+            "name": "direct_messages_enabled"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "calls_enabled",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "notification_preferences",
+            "name": "calls_enabled"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "updated_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "notification_preferences",
+            "name": "updated_at"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Bool",
+        "Bool",
+        "Bool"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "f0003a749092ef4e64e00f66440002b711c76288d760334982e9b39d3432e06b"
+}

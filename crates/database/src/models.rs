@@ -71,9 +71,21 @@ pub struct ConversationSummary {
     pub created_at: OffsetDateTime,
     pub last_message_at: Option<OffsetDateTime>,
     pub unread_count: i64,
+    pub member_count: i64,
     pub other_user_id: Option<Id>,
     pub other_username: Option<String>,
     pub other_display_name: Option<String>,
+}
+
+/// A `conversation_members` row joined with the user's identity — what
+/// `GET /conversations/{id}/members` needs (`docs/api/rest-api.md`
+/// §Conversations).
+#[derive(Debug, Clone, sqlx::FromRow)]
+pub struct ConversationMembership {
+    pub user_id: Id,
+    pub username: String,
+    pub role: String,
+    pub joined_at: OffsetDateTime,
 }
 
 /// A 1:1 voice call (Phase 3). `started_at` holds the moment the callee
@@ -143,4 +155,59 @@ pub struct Message {
     pub edited_at: Option<OffsetDateTime>,
     pub deleted_at: Option<OffsetDateTime>,
     pub created_at: OffsetDateTime,
+}
+
+/// A `message_attachments` row — `docs/database/erd.md` §2. `storage_path`
+/// is a server-generated opaque filename (never derived from
+/// client-supplied `file_name`), per the no-path-traversal requirement in
+/// `docs/security/security-model.md` §8.
+#[derive(Debug, Clone, sqlx::FromRow)]
+pub struct MessageAttachment {
+    pub id: Id,
+    pub message_id: Id,
+    pub file_name: String,
+    pub content_type: String,
+    pub size_bytes: i64,
+    pub storage_path: String,
+    pub created_at: OffsetDateTime,
+}
+
+/// One emoji's aggregated reaction count on a message, plus whether a
+/// specific viewer (the query's caller) is among the reactors — exactly
+/// what `MessageDto.reactions` needs, batched across a page of messages in
+/// one query rather than N+1 (`MessageRepository::reactions_for_messages`).
+#[derive(Debug, Clone, sqlx::FromRow)]
+pub struct MessageReactionSummary {
+    pub message_id: Id,
+    pub emoji: String,
+    pub count: i64,
+    pub me: bool,
+}
+
+/// A `notifications` row (Phase 5 — `docs/database/erd.md` §4). `kind` has
+/// no CHECK constraint in the schema; `crates/notifications` treats
+/// `"mention" | "direct_message" | "call_missed"` as the current
+/// application-level contract. `payload` is an arbitrary JSONB bag so new
+/// kinds don't need schema churn.
+#[derive(Debug, Clone, sqlx::FromRow)]
+pub struct Notification {
+    pub id: Id,
+    pub user_id: Id,
+    pub kind: String,
+    pub payload: serde_json::Value,
+    pub read_at: Option<OffsetDateTime>,
+    pub created_at: OffsetDateTime,
+}
+
+/// A `notification_preferences` row. No row is created at registration
+/// (`UserRepository::create` doesn't insert one) — absence means "all
+/// enabled", handled by `crates/notifications::get_preferences`'s default,
+/// not by a row-per-user invariant.
+#[derive(Debug, Clone, sqlx::FromRow)]
+pub struct NotificationPreferences {
+    pub user_id: Id,
+    pub mentions_enabled: bool,
+    pub direct_messages_enabled: bool,
+    pub calls_enabled: bool,
+    pub updated_at: OffsetDateTime,
 }

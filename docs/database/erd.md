@@ -192,6 +192,11 @@ Notes:
   requirement — whereas the `messages` row itself is soft-deleted (`deleted_at`) so edit
   history / moderation audit and "this message was deleted" tombstone rendering remain
   possible.
+- `messages.content` (Phase 5 message search, `GET /messages/search`) is indexed with a
+  GIN index over `to_tsvector('english', content)` — a concrete query pattern that needed
+  it, per this doc's own precedent in the Notifications domain below. A soft-deleted
+  message's `content` is already `NULL` (cleared by the delete itself), so tombstones are
+  excluded from the index/search results without any extra filtering being load-bearing.
 - `message_receipts` uses `(message_id, user_id)` as PK with `status` upgradeable from
   `delivered` to `read` via `UPSERT ... ON CONFLICT DO UPDATE`, which is also what gives
   the `message.delivered`/`message.read` WebSocket events their idempotency (see
@@ -288,7 +293,7 @@ erDiagram
     notifications {
         uuid id PK
         uuid user_id FK
-        text kind "mention | direct_message | call_missed | reaction | system"
+        text kind "mention | direct_message | call_missed (impl.); reaction | system (reserved)"
         jsonb payload "denormalized context: conversation_id, message_id, etc."
         timestamptz read_at "null = unread"
         timestamptz created_at
@@ -299,7 +304,6 @@ erDiagram
         boolean mentions_enabled
         boolean direct_messages_enabled
         boolean calls_enabled
-        text delivery_mode "all | mentions_only | none"
         timestamptz updated_at
     }
 ```
@@ -311,13 +315,23 @@ Notes:
   grow (Phase 5 adds several); indexed with a GIN index only if/when a concrete query
   pattern needs to filter inside the payload — the primary access pattern is "my unread
   notifications, newest first," served by `(user_id, read_at, created_at DESC)`.
+- `kind` has no CHECK constraint in migration 0004 — the three values Phase 5's
+  `crates/notifications` actually creates (`mention`, `direct_message`, `call_missed`)
+  are an application-level contract, not an enforced one. `reaction`/`system` are
+  reserved for a later phase, not created today.
 - `notification_preferences` is one row per user (`user_id` is both PK and FK), distinct
   from the coarser `user_settings.notification_prefs` JSON bag in the Identity domain —
   this table holds the stable, structured, queried-by-the-backend notification routing
   decision (should a push/WS notification even be generated for this event), while
   `user_settings` is more of a client-convenience preferences store. Keeping them
   separate avoids the backend needing to parse an arbitrary JSON blob to decide whether to
-  create a `notifications` row.
+  create a `notifications` row. No row is auto-created at registration; absence is
+  treated as "all enabled" (`crates/notifications::get_preferences`'s default) rather
+  than a row-per-user invariant the backend must maintain.
+- The migration 0004 schema has no `delivery_mode` column on `notification_preferences`
+  (an earlier version of this diagram showed one) — the three boolean toggles above are
+  the only routing decision implemented; a future `delivery_mode` (push vs. WS-only vs.
+  none) would be a new migration, not a doc fix, if it's ever needed.
 
 ## 5. Domain: Administration
 

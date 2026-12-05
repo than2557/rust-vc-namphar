@@ -1,6 +1,7 @@
 pub mod auth;
 pub mod conversations;
 pub mod health;
+pub mod notifications;
 pub mod users;
 pub mod voice;
 pub mod ws;
@@ -8,21 +9,24 @@ pub mod ws;
 use std::sync::Arc;
 
 use axum::Router;
-use axum::extract::FromRef;
+use axum::extract::{DefaultBodyLimit, FromRef};
 use axum::routing::{get, post};
 use namphar_vc_core::AppState;
+use namphar_vc_messaging::{AttachmentStorage, MAX_ATTACHMENT_SIZE_BYTES};
 use namphar_vc_voice::SfuAdapter;
 use tower_http::cors::CorsLayer;
 use tower_http::trace::TraceLayer;
 
-/// The composed router state: `AppState` plus the Phase 4 SFU adapter.
-/// Kept separate from `AppState` itself (rather than adding a field there)
-/// so `crates/core` never needs to depend on `crates/voice` — see
+/// The composed router state: `AppState` plus the Phase 4 SFU adapter and
+/// the Phase 5 attachment storage backend. Kept separate from `AppState`
+/// itself (rather than adding fields there) so `crates/core` never needs to
+/// depend on `crates/voice`/`crates/messaging`'s storage trait — see
 /// `services/api-server/src/extractors.rs`'s doc comment on `AuthUser`.
 #[derive(Clone)]
 pub struct ApiState {
     pub app: AppState,
     pub sfu: Arc<dyn SfuAdapter>,
+    pub attachments: Arc<dyn AttachmentStorage>,
 }
 
 impl FromRef<ApiState> for AppState {
@@ -37,9 +41,23 @@ impl FromRef<ApiState> for Arc<dyn SfuAdapter> {
     }
 }
 
-pub fn build_router(state: AppState, sfu: Arc<dyn SfuAdapter>) -> Router {
+impl FromRef<ApiState> for Arc<dyn AttachmentStorage> {
+    fn from_ref(state: &ApiState) -> Self {
+        state.attachments.clone()
+    }
+}
+
+pub fn build_router(
+    state: AppState,
+    sfu: Arc<dyn SfuAdapter>,
+    attachments: Arc<dyn AttachmentStorage>,
+) -> Router {
     let cors = build_cors(&state);
-    let api_state = ApiState { app: state, sfu };
+    let api_state = ApiState {
+        app: state,
+        sfu,
+        attachments,
+    };
 
     let v1 = Router::new()
         .route("/auth/register", post(auth::register))
@@ -52,10 +70,61 @@ pub fn build_router(state: AppState, sfu: Arc<dyn SfuAdapter>) -> Router {
             get(conversations::list_conversations).post(conversations::create_conversation),
         )
         .route(
+            "/conversations/{conversation_id}",
+            get(conversations::get_conversation),
+        )
+        .route(
+            "/conversations/{conversation_id}/members",
+            get(conversations::list_members).post(conversations::add_member),
+        )
+        .route(
+            "/conversations/{conversation_id}/members/{user_id}",
+            axum::routing::delete(conversations::remove_member),
+        )
+        .route(
             "/conversations/{conversation_id}/messages",
             get(conversations::list_messages).post(conversations::send_message),
         )
+        .route("/messages/search", get(conversations::search_messages))
+        .route(
+            "/messages/{message_id}",
+            axum::routing::patch(conversations::edit_message).delete(conversations::delete_message),
+        )
+        .route(
+            "/messages/{message_id}/reactions",
+            post(conversations::add_reaction),
+        )
+        .route(
+            "/messages/{message_id}/reactions/{emoji}",
+            axum::routing::delete(conversations::remove_reaction),
+        )
+        .route(
+            "/messages/{message_id}/attachments",
+            post(conversations::add_attachment)
+                .layer(DefaultBodyLimit::max(MAX_ATTACHMENT_SIZE_BYTES)),
+        )
+        .route(
+            "/attachments/{attachment_id}",
+            get(conversations::download_attachment),
+        )
         .route("/users/lookup", get(users::lookup_user))
+        .route("/notifications", get(notifications::list_notifications))
+        .route(
+            "/notifications/unread-count",
+            get(notifications::unread_count),
+        )
+        .route(
+            "/notifications/read-all",
+            post(notifications::mark_all_read),
+        )
+        .route(
+            "/notifications/preferences",
+            get(notifications::get_preferences).patch(notifications::update_preferences),
+        )
+        .route(
+            "/notifications/{notification_id}/read",
+            post(notifications::mark_read),
+        )
         .route("/voice/calls", post(voice::place_call))
         .route("/voice/calls/{call_id}/accept", post(voice::accept_call))
         .route("/voice/calls/{call_id}/reject", post(voice::reject_call))

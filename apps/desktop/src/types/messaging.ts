@@ -15,7 +15,28 @@ export interface ConversationDto {
   created_at: string;
   last_message_at: string | null;
   unread_count: number;
+  member_count: number;
   other_user: ConversationMemberDto | null;
+}
+
+export interface ConversationMembershipDto {
+  user_id: string;
+  username: string;
+  role: string;
+  joined_at: string;
+}
+
+export interface ReactionDto {
+  emoji: string;
+  count: number;
+  me: boolean;
+}
+
+export interface AttachmentDto {
+  id: string;
+  file_name: string;
+  content_type: string;
+  size_bytes: number;
 }
 
 export interface MessageDto {
@@ -24,7 +45,37 @@ export interface MessageDto {
   sender_id: string | null;
   body: string | null;
   is_edited: boolean;
+  is_deleted: boolean;
+  reactions: ReactionDto[];
+  attachments: AttachmentDto[];
   created_at: string;
+}
+
+export interface ReactionCountDto {
+  message_id: string;
+  emoji: string;
+  count: number;
+}
+
+// Mirrors crates/protocol/src/rest/notification.rs. `kind` is one of
+// "mention" | "direct_message" | "call_missed"; `payload` shape depends on
+// `kind` (see docs/api/rest-api.md §Notifications).
+export interface NotificationDto {
+  id: string;
+  kind: string;
+  payload: Record<string, unknown>;
+  read_at: string | null;
+  created_at: string;
+}
+
+export interface NotificationPreferencesDto {
+  mentions_enabled: boolean;
+  direct_messages_enabled: boolean;
+  calls_enabled: boolean;
+}
+
+export interface UnreadCountDto {
+  unread_count: number;
 }
 
 export interface PublicUserDto {

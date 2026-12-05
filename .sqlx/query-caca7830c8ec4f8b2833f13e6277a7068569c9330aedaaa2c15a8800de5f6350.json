@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "\n                    SELECT id, conversation_id, sender_id, reply_to_message_id, message_type,\n                           content, edited_at, deleted_at, created_at\n                    FROM messages\n                    WHERE conversation_id = $1\n                      AND deleted_at IS NULL\n                      AND (created_at, id) < ($2, $3)\n                    ORDER BY created_at DESC, id DESC\n                    LIMIT $4\n                    ",
+  "query": "\n            UPDATE messages\n            SET content = $2, edited_at = now()\n            WHERE id = $1 AND deleted_at IS NULL\n            RETURNING id, conversation_id, sender_id, reply_to_message_id, message_type,\n                      content, edited_at, deleted_at, created_at\n            ",
   "describe": {
     "columns": [
       {
@@ -106,9 +106,7 @@
     "parameters": {
       "Left": [
         "Uuid",
-        "Timestamptz",
-        "Uuid",
-        "Int8"
+        "Text"
       ]
     },
     "nullable": [
@@ -123,5 +121,5 @@
       false
     ]
   },
-  "hash": "0092a4e646a416034edc2e7ff29d18d76c9618118c3cecbaca4abbb15bc06ed5"
+  "hash": "caca7830c8ec4f8b2833f13e6277a7068569c9330aedaaa2c15a8800de5f6350"
 }

@@ -4,7 +4,8 @@ version = "0.1.0"
 edition = "2024"
 
 [dependencies]
-axum = { version = "0.8.9", features = ["ws"] }
+async-trait = "0.1.92"
+axum = { version = "0.8.9", features = ["ws", "multipart"] }
 axum-extra = { version = "0.12.6", features = ["typed-header"] }
 dotenvy = "0.15.7"
 futures-util = "0.3.31"
@@ -14,6 +15,7 @@ namphar-vc-config = { version = "0.1.0", path = "../../crates/config" }
 namphar-vc-core = { version = "0.1.0", path = "../../crates/core" }
 namphar-vc-database = { version = "0.1.0", path = "../../crates/database" }
 namphar-vc-messaging = { version = "0.1.0", path = "../../crates/messaging" }
+namphar-vc-notifications = { version = "0.1.0", path = "../../crates/notifications" }
 namphar-vc-protocol = { version = "0.1.0", path = "../../crates/protocol" }
 namphar-vc-security = { version = "0.1.0", path = "../../crates/security" }
 namphar-vc-signaling = { version = "0.1.0", path = "../../crates/signaling" }

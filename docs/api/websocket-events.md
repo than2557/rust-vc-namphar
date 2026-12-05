@@ -68,10 +68,12 @@ be introduced without breaking older clients mid-rollout.
 |---|---|
 | Connection | `connection.established`, `connection.heartbeat`, `connection.error` |
 | Presence | `presence.online`, `presence.offline`, `presence.updated` |
-| Messaging | `message.created`, `message.updated`, `message.deleted`, `message.delivered`, `message.read`, `message.typing` |
+| Messaging | `message.created`, `message.updated`, `message.deleted`, `message.delivered`, `message.read`, `message.typing`, `message.reaction_added`, `message.reaction_removed`, `message.attachment_added` |
+| Conversation Membership | `conversation.member_added`, `conversation.member_removed` |
 | Calls | `call.incoming`, `call.accepted`, `call.rejected`, `call.ended` |
 | WebRTC Signaling | `webrtc.offer`, `webrtc.answer`, `webrtc.ice_candidate` |
 | Voice Channels | `voice.channel.created`, `voice.channel.deleted`, `voice.channel.member_joined`, `voice.channel.member_left`, `voice.channel.member_updated` |
+| Notifications | `notification.created` |
 
 ## 4. Event Reference
 
@@ -247,6 +249,111 @@ checkmark):
 Ephemeral — never written to Postgres; the server simply relays (debounced) typing state
 to other conversation members.
 
+#### `message.reaction_added` / `message.reaction_removed` (server → client)
+
+Broadcast to every *other* conversation member (same recipient convention as
+`message.updated`/`message.deleted`: the acting user already has the authoritative count
+from their own REST response) when `POST`/`DELETE /messages/{id}/reactions[/{emoji}]`
+succeeds. `count` is the emoji's new total on the message, not a delta — clients should
+treat it as authoritative and replace their local count, but must **not** infer anything
+about their own reaction state from it (see the note below).
+
+```json
+{
+  "event_type": "message.reaction_added",
+  "conversation_id": "018f2000-...",
+  "sender_id": "018f1e3a-...",
+  "payload": {
+    "message_id": "018f2010-...",
+    "emoji": "👍",
+    "count": 2,
+    "user_id": "018f1e3a-..."
+  }
+}
+```
+
+```json
+{
+  "event_type": "message.reaction_removed",
+  "conversation_id": "018f2000-...",
+  "sender_id": "018f1e3a-...",
+  "payload": {
+    "message_id": "018f2010-...",
+    "emoji": "👍",
+    "count": 1,
+    "user_id": "018f1e3a-..."
+  }
+}
+```
+
+Because recipients exclude the acting user, a client receiving this event is never the
+`user_id` in the payload — so this event never changes whether *the receiving client
+itself* has reacted with this emoji, only the total `count`. A client implementation
+should update the count without touching its own per-viewer "have I reacted" state for
+that emoji (see `apps/desktop/src/stores/chatStore.ts`'s `applyRemoteReactionCountUpdate`
+for the bug this guards against: naively recomputing "have I reacted" from
+`payload.user_id` on every broadcast wipes out the viewer's own reaction the moment a
+*different* member also reacts with the same emoji).
+
+#### `message.attachment_added` (server → client)
+
+Broadcast to every *other* conversation member (same recipient convention as the events
+above) when `POST /messages/{id}/attachments` succeeds.
+
+```json
+{
+  "event_type": "message.attachment_added",
+  "conversation_id": "018f2000-...",
+  "sender_id": "018f1e3a-...",
+  "payload": {
+    "message_id": "018f2010-...",
+    "attachment": {
+      "id": "018f2020-...",
+      "file_name": "diagram.png",
+      "content_type": "image/png",
+      "size_bytes": 48213
+    }
+  }
+}
+```
+
+### 4.3a Conversation Membership (Phase 5 — group conversations)
+
+#### `conversation.member_added` (server → client)
+
+Broadcast to every member of a group conversation (including the one just added) when
+`POST /conversations/{id}/members` succeeds.
+
+```json
+{
+  "event_type": "conversation.member_added",
+  "conversation_id": "018f2001-...",
+  "sender_id": "018f1e3a-...",
+  "payload": {
+    "user_id": "018f1e3d-...",
+    "username": "gopher",
+    "role": "member",
+    "joined_at": "2026-03-14T08:05:00Z",
+    "member_count": 3
+  }
+}
+```
+
+#### `conversation.member_removed` (server → client)
+
+Broadcast to every member who was in the conversation immediately before the removal
+(including the one removed, so their own client can drop the conversation from its
+list) when `DELETE /conversations/{id}/members/{user_id}` succeeds.
+
+```json
+{
+  "event_type": "conversation.member_removed",
+  "conversation_id": "018f2001-...",
+  "sender_id": "018f1e3a-...",
+  "payload": { "user_id": "018f1e3d-...", "member_count": 2 }
+}
+```
+
 ### 4.4 Calls
 
 #### `call.incoming` (server → client)
@@ -397,6 +504,30 @@ payload today.
     "user_id": "018f1e3d-...",
     "is_muted": true,
     "is_speaking": false
+  }
+}
+```
+
+### 4.x Notifications
+
+#### `notification.created` (server → client)
+
+Sent to a single recipient when a `mention`/`direct_message`/`call_missed`
+notification is actually created for them (`docs/api/rest-api.md` §Notifications) —
+never sent at all when that recipient's `notification_preferences` suppress the
+`kind` in question, so a client should not infer "nothing happened" from its absence.
+`conversation_id`/`room_id` are both absent; the conversation/call, if any, is inside
+`payload`.
+
+```json
+{
+  "event_type": "notification.created",
+  "sender_id": "018f1e3d-...",
+  "payload": {
+    "id": "018f5011-...",
+    "kind": "mention",
+    "payload": { "actor_id": "018f1e3d-...", "conversation_id": "...", "message_id": "..." },
+    "created_at": "2026-01-01T00:00:00Z"
   }
 }
 ```

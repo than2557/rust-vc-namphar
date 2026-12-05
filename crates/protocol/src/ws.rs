@@ -61,6 +61,18 @@ pub enum EventType {
     MessageRead,
     #[serde(rename = "message.typing")]
     MessageTyping,
+    #[serde(rename = "message.reaction_added")]
+    MessageReactionAdded,
+    #[serde(rename = "message.reaction_removed")]
+    MessageReactionRemoved,
+    #[serde(rename = "message.attachment_added")]
+    MessageAttachmentAdded,
+
+    // Conversation membership (Phase 5 — group conversations)
+    #[serde(rename = "conversation.member_added")]
+    ConversationMemberAdded,
+    #[serde(rename = "conversation.member_removed")]
+    ConversationMemberRemoved,
 
     // Calls
     #[serde(rename = "call.incoming")]
@@ -91,6 +103,10 @@ pub enum EventType {
     VoiceChannelMemberLeft,
     #[serde(rename = "voice.channel.member_updated")]
     VoiceChannelMemberUpdated,
+
+    // Notifications (Phase 5 — mentions, direct messages, missed calls)
+    #[serde(rename = "notification.created")]
+    NotificationCreated,
 }
 
 impl Envelope {

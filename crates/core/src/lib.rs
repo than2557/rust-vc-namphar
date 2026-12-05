@@ -28,6 +28,11 @@ pub enum AppError {
     /// `docs/api/rest-api.md` §Voice).
     #[error("unprocessable: {1}")]
     UnprocessableEntity(&'static str, String),
+    /// An upload exceeds the configured size cap (`docs/security/security-model.md`
+    /// §8) — distinct from `Validation` so it maps to `413 Payload Too Large`
+    /// instead of `422`.
+    #[error("payload too large: {0}")]
+    PayloadTooLarge(String),
     #[error("internal error")]
     Internal(#[source] Box<dyn std::error::Error + Send + Sync>),
 }
