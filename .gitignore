@@ -7,8 +7,8 @@ dist
 .DS_Store
 Thumbs.db
 
-# Local message-attachment storage (ATTACHMENTS_DIR default) - uploaded file
-# bytes, never source
+# Local message-attachment and avatar storage (ATTACHMENTS_DIR/AVATARS_DIR
+# defaults) - uploaded file bytes, never source
 /data
 
 # Tauri build output

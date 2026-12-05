@@ -3063,6 +3063,7 @@ dependencies = [
  "namphar-vc-protocol",
  "namphar-vc-security",
  "namphar-vc-signaling",
+ "namphar-vc-users",
  "namphar-vc-voice",
  "serde",
  "serde_json",
@@ -3221,6 +3222,21 @@ dependencies = [
  "namphar-vc-protocol",
  "serde_json",
  "thiserror 2.0.21",
+ "tokio",
+]
+
+[[package]]
+name = "namphar-vc-users"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "infer",
+ "namphar-vc-common",
+ "namphar-vc-core",
+ "namphar-vc-database",
+ "namphar-vc-protocol",
+ "sqlx",
+ "time",
  "tokio",
 ]
 

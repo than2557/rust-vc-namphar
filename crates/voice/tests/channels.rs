@@ -340,5 +340,6 @@ fn test_config() -> namphar_vc_config::AppConfig {
         turn_tls_port: Some(5349),
         turn_credential_ttl_seconds: 3600,
         attachments_dir: "./data/attachments".into(),
+        avatars_dir: "./data/avatars".into(),
     }
 }

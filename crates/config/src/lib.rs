@@ -61,6 +61,10 @@ pub struct AppConfig {
     /// Directory message attachments are saved to (created on startup if
     /// missing) — see `docs/security/security-model.md` §8.
     pub attachments_dir: String,
+    /// Directory user avatar uploads are saved to (created on startup if
+    /// missing) — same validation posture as `attachments_dir`, see
+    /// `docs/security/security-model.md` §8.
+    pub avatars_dir: String,
 }
 
 impl AppConfig {
@@ -96,6 +100,7 @@ impl AppConfig {
             turn_credential_ttl_seconds: parse_or("TURN_CREDENTIAL_TTL_SECONDS", 3600)?,
             attachments_dir: env::var("ATTACHMENTS_DIR")
                 .unwrap_or_else(|_| "./data/attachments".to_string()),
+            avatars_dir: env::var("AVATARS_DIR").unwrap_or_else(|_| "./data/avatars".to_string()),
         })
     }
 }

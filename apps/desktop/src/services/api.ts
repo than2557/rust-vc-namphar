@@ -1,4 +1,11 @@
-import type { ApiErrorBody, AuthResponse, LoginRequest, RegisterRequest, UserDto } from "../types/auth";
+import type {
+  ApiErrorBody,
+  AuthResponse,
+  LoginRequest,
+  RegisterRequest,
+  UpdateCurrentUserRequest,
+  UserDto,
+} from "../types/auth";
 import type {
   AttachmentDto,
   ConversationDto,
@@ -122,6 +129,53 @@ export function lookupUser(accessToken: string, username: string): Promise<Publi
   return request<PublicUserDto>(`/users/lookup?username=${encodeURIComponent(username)}`, {
     headers: { Authorization: `Bearer ${accessToken}` },
   });
+}
+
+export function getCurrentUser(accessToken: string): Promise<UserDto> {
+  return request<UserDto>("/users/me", {
+    headers: { Authorization: `Bearer ${accessToken}` },
+  });
+}
+
+export function updateCurrentUser(
+  accessToken: string,
+  update: UpdateCurrentUserRequest,
+): Promise<UserDto> {
+  return request<UserDto>("/users/me", {
+    method: "PATCH",
+    headers: { Authorization: `Bearer ${accessToken}` },
+    body: JSON.stringify(update),
+  });
+}
+
+export function getPublicProfile(accessToken: string, userId: string): Promise<PublicUserDto> {
+  return request<PublicUserDto>(`/users/${userId}`, {
+    headers: { Authorization: `Bearer ${accessToken}` },
+  });
+}
+
+export function uploadAvatar(accessToken: string, file: File): Promise<UserDto> {
+  const formData = new FormData();
+  formData.append("file", file, file.name);
+  return requestMultipart<UserDto>("/users/me/avatar", accessToken, formData);
+}
+
+/// Avatar downloads require the usual `Authorization` header (same reason
+/// as `fetchAttachmentBlob`), so callers fetch the blob and point an
+/// element at the resulting object URL instead of using `avatarUrl`
+/// directly as an `<img src>`.
+export async function fetchAvatarBlob(accessToken: string, avatarUrl: string): Promise<Blob> {
+  const response = await fetch(`${getApiBaseUrl()}${avatarUrl}`, {
+    headers: { Authorization: `Bearer ${accessToken}` },
+  });
+  if (!response.ok) {
+    throw new ApiError(
+      response.status,
+      "avatar_download_failed",
+      `Failed to download avatar (status ${response.status})`,
+    );
+  }
+  return response.blob();
 }
 
 export function listConversations(accessToken: string): Promise<DataResponse<ConversationDto>> {

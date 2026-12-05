@@ -41,7 +41,8 @@ erDiagram
         text username UK
         text email UK
         text password_hash "Argon2id"
-        boolean email_verified
+        text display_name
+        boolean is_active
         timestamptz deleted_at "soft delete"
         timestamptz created_at
         timestamptz updated_at
@@ -49,9 +50,10 @@ erDiagram
 
     user_profiles {
         uuid user_id PK_FK
-        text display_name
         text avatar_url
+        text banner_url
         text bio
+        timestamptz created_at
         timestamptz updated_at
     }
 
@@ -101,6 +103,12 @@ Notes:
   that touches unrelated tables (see `docs/security/security-model.md`, §"Designing for
   future E2EE").
 - Index: `devices(user_id)`, `user_sessions(user_id)`, `user_sessions(device_id)`.
+- `user_profiles` holds only the fields a user *edits* after registration
+  (`PATCH /users/me`, avatar upload) — `display_name` lives on `users` itself (set at
+  registration, editable via the same `PATCH /users/me`). No `user_profiles` row exists
+  until the caller sets a bio or avatar at least once; `avatar_url`/`bio` are `null`
+  until then, not a row-per-user invariant the backend maintains (same pattern as
+  `notification_preferences` below).
 
 ## 2. Domain: Messaging
 
