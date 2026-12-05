@@ -57,6 +57,27 @@ export interface ReactionCountDto {
   count: number;
 }
 
+// Mirrors crates/protocol/src/rest/notification.rs. `kind` is one of
+// "mention" | "direct_message" | "call_missed"; `payload` shape depends on
+// `kind` (see docs/api/rest-api.md §Notifications).
+export interface NotificationDto {
+  id: string;
+  kind: string;
+  payload: Record<string, unknown>;
+  read_at: string | null;
+  created_at: string;
+}
+
+export interface NotificationPreferencesDto {
+  mentions_enabled: boolean;
+  direct_messages_enabled: boolean;
+  calls_enabled: boolean;
+}
+
+export interface UnreadCountDto {
+  unread_count: number;
+}
+
 export interface PublicUserDto {
   id: string;
   username: string;

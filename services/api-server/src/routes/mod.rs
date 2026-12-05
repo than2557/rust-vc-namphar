@@ -1,6 +1,7 @@
 pub mod auth;
 pub mod conversations;
 pub mod health;
+pub mod notifications;
 pub mod users;
 pub mod voice;
 pub mod ws;
@@ -107,6 +108,23 @@ pub fn build_router(
             get(conversations::download_attachment),
         )
         .route("/users/lookup", get(users::lookup_user))
+        .route("/notifications", get(notifications::list_notifications))
+        .route(
+            "/notifications/unread-count",
+            get(notifications::unread_count),
+        )
+        .route(
+            "/notifications/read-all",
+            post(notifications::mark_all_read),
+        )
+        .route(
+            "/notifications/preferences",
+            get(notifications::get_preferences).patch(notifications::update_preferences),
+        )
+        .route(
+            "/notifications/{notification_id}/read",
+            post(notifications::mark_read),
+        )
         .route("/voice/calls", post(voice::place_call))
         .route("/voice/calls/{call_id}/accept", post(voice::accept_call))
         .route("/voice/calls/{call_id}/reject", post(voice::reject_call))

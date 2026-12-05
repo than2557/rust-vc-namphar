@@ -2,6 +2,7 @@ pub mod auth;
 pub mod conversation;
 pub mod error;
 pub mod message;
+pub mod notification;
 pub mod user;
 pub mod voice;
 

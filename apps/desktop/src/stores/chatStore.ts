@@ -7,6 +7,8 @@ import type {
   ConversationDto,
   ConversationMembershipDto,
   MessageDto,
+  NotificationDto,
+  NotificationPreferencesDto,
   WsEnvelope,
 } from "../types/messaging";
 
@@ -57,6 +59,13 @@ interface MemberRemovedPayload {
   member_count: number;
 }
 
+interface NotificationCreatedPayload {
+  id: string;
+  kind: string;
+  payload: Record<string, unknown>;
+  created_at: string;
+}
+
 // A fresh `[]` literal as a selector fallback is a new reference on every
 // render, which breaks `useSyncExternalStore`'s change-detection (see the
 // same fix in ChannelSidebar.tsx) — share one stable empty array instead.
@@ -80,6 +89,10 @@ interface ChatState {
   error: string | null;
   realtime: RealtimeClient | null;
   accessToken: string | null;
+  notifications: NotificationDto[];
+  unreadNotificationCount: number;
+  notificationsNextCursor: string | null;
+  notificationPreferences: NotificationPreferencesDto | null;
 
   connectRealtime: (accessToken: string) => void;
   disconnectRealtime: () => void;
@@ -135,6 +148,16 @@ interface ChatState {
   ) => Promise<void>;
   sendTyping: (conversationId: string, isTyping: boolean) => void;
   markRead: (conversationId: string, messageId: string) => void;
+
+  loadNotifications: (accessToken: string) => Promise<void>;
+  loadUnreadNotificationCount: (accessToken: string) => Promise<void>;
+  markNotificationRead: (accessToken: string, notificationId: string) => Promise<void>;
+  markAllNotificationsRead: (accessToken: string) => Promise<void>;
+  loadNotificationPreferences: (accessToken: string) => Promise<void>;
+  updateNotificationPreferences: (
+    accessToken: string,
+    update: Partial<NotificationPreferencesDto>,
+  ) => Promise<void>;
 }
 
 export const useChatStore = create<ChatState>((set, get) => ({
@@ -149,6 +172,10 @@ export const useChatStore = create<ChatState>((set, get) => ({
   error: null,
   realtime: null,
   accessToken: null,
+  notifications: [],
+  unreadNotificationCount: 0,
+  notificationsNextCursor: null,
+  notificationPreferences: null,
 
   connectRealtime: (accessToken) => {
     get().realtime?.disconnect();
@@ -369,6 +396,47 @@ export const useChatStore = create<ChatState>((set, get) => ({
       payload: { message_id: messageId },
     });
   },
+
+  loadNotifications: async (accessToken) => {
+    const response = await api.listNotifications(accessToken, { limit: 50 });
+    set({
+      notifications: response.data,
+      notificationsNextCursor: response.next_cursor,
+    });
+  },
+
+  loadUnreadNotificationCount: async (accessToken) => {
+    const { unread_count } = await api.unreadNotificationCount(accessToken);
+    set({ unreadNotificationCount: unread_count });
+  },
+
+  markNotificationRead: async (accessToken, notificationId) => {
+    const updated = await api.markNotificationRead(accessToken, notificationId);
+    set((state) => ({
+      notifications: state.notifications.map((n) => (n.id === updated.id ? updated : n)),
+      unreadNotificationCount: Math.max(0, state.unreadNotificationCount - 1),
+    }));
+  },
+
+  markAllNotificationsRead: async (accessToken) => {
+    await api.markAllNotificationsRead(accessToken);
+    set((state) => ({
+      notifications: state.notifications.map((n) =>
+        n.read_at ? n : { ...n, read_at: new Date().toISOString() },
+      ),
+      unreadNotificationCount: 0,
+    }));
+  },
+
+  loadNotificationPreferences: async (accessToken) => {
+    const prefs = await api.getNotificationPreferences(accessToken);
+    set({ notificationPreferences: prefs });
+  },
+
+  updateNotificationPreferences: async (accessToken, update) => {
+    const prefs = await api.updateNotificationPreferences(accessToken, update);
+    set({ notificationPreferences: prefs });
+  },
 }));
 
 function handleIncomingEnvelope(
@@ -552,6 +620,24 @@ function handleIncomingEnvelope(
           ),
         },
       }));
+      break;
+    }
+    case "notification.created": {
+      const payload = envelope.payload as NotificationCreatedPayload;
+      set((state) => {
+        if (state.notifications.some((n) => n.id === payload.id)) return {};
+        const notification: NotificationDto = {
+          id: payload.id,
+          kind: payload.kind,
+          payload: payload.payload,
+          read_at: null,
+          created_at: payload.created_at,
+        };
+        return {
+          notifications: [notification, ...state.notifications],
+          unreadNotificationCount: state.unreadNotificationCount + 1,
+        };
+      });
       break;
     }
     case "message.typing": {

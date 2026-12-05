@@ -103,6 +103,10 @@ pub enum EventType {
     VoiceChannelMemberLeft,
     #[serde(rename = "voice.channel.member_updated")]
     VoiceChannelMemberUpdated,
+
+    // Notifications (Phase 5 — mentions, direct messages, missed calls)
+    #[serde(rename = "notification.created")]
+    NotificationCreated,
 }
 
 impl Envelope {

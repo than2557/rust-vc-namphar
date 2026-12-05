@@ -5,9 +5,12 @@ import type {
   ConversationMembershipDto,
   DataResponse,
   MessageDto,
+  NotificationDto,
+  NotificationPreferencesDto,
   PagedResponse,
   PublicUserDto,
   ReactionCountDto,
+  UnreadCountDto,
 } from "../types/messaging";
 import type {
   CallDto,
@@ -312,6 +315,62 @@ export async function fetchAttachmentBlob(
     );
   }
   return response.blob();
+}
+
+export function listNotifications(
+  accessToken: string,
+  opts?: { limit?: number; before?: string },
+): Promise<PagedResponse<NotificationDto>> {
+  const params = new URLSearchParams();
+  if (opts?.limit) params.set("limit", String(opts.limit));
+  if (opts?.before) params.set("before", opts.before);
+  const query = params.toString();
+  return request<PagedResponse<NotificationDto>>(
+    `/notifications${query ? `?${query}` : ""}`,
+    { headers: { Authorization: `Bearer ${accessToken}` } },
+  );
+}
+
+export function unreadNotificationCount(accessToken: string): Promise<UnreadCountDto> {
+  return request<UnreadCountDto>("/notifications/unread-count", {
+    headers: { Authorization: `Bearer ${accessToken}` },
+  });
+}
+
+export function markNotificationRead(
+  accessToken: string,
+  notificationId: string,
+): Promise<NotificationDto> {
+  return request<NotificationDto>(`/notifications/${notificationId}/read`, {
+    method: "POST",
+    headers: { Authorization: `Bearer ${accessToken}` },
+  });
+}
+
+export function markAllNotificationsRead(accessToken: string): Promise<void> {
+  return request<void>("/notifications/read-all", {
+    method: "POST",
+    headers: { Authorization: `Bearer ${accessToken}` },
+  });
+}
+
+export function getNotificationPreferences(
+  accessToken: string,
+): Promise<NotificationPreferencesDto> {
+  return request<NotificationPreferencesDto>("/notifications/preferences", {
+    headers: { Authorization: `Bearer ${accessToken}` },
+  });
+}
+
+export function updateNotificationPreferences(
+  accessToken: string,
+  update: Partial<NotificationPreferencesDto>,
+): Promise<NotificationPreferencesDto> {
+  return request<NotificationPreferencesDto>("/notifications/preferences", {
+    method: "PATCH",
+    headers: { Authorization: `Bearer ${accessToken}` },
+    body: JSON.stringify(update),
+  });
 }
 
 export function placeCall(accessToken: string, calleeId: string): Promise<CallDto> {

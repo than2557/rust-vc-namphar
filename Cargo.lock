@@ -3059,6 +3059,7 @@ dependencies = [
  "namphar-vc-core",
  "namphar-vc-database",
  "namphar-vc-messaging",
+ "namphar-vc-notifications",
  "namphar-vc-protocol",
  "namphar-vc-security",
  "namphar-vc-signaling",
@@ -3131,6 +3132,7 @@ name = "namphar-vc-database"
 version = "0.1.0"
 dependencies = [
  "namphar-vc-common",
+ "serde_json",
  "sqlx",
  "thiserror 2.0.21",
  "time",
@@ -3168,6 +3170,20 @@ dependencies = [
  "tokio",
  "tracing",
  "uuid",
+]
+
+[[package]]
+name = "namphar-vc-notifications"
+version = "0.1.0"
+dependencies = [
+ "namphar-vc-common",
+ "namphar-vc-core",
+ "namphar-vc-database",
+ "namphar-vc-protocol",
+ "serde_json",
+ "sqlx",
+ "time",
+ "tokio",
 ]
 
 [[package]]

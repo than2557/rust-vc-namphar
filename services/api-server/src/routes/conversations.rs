@@ -206,7 +206,86 @@ pub async fn send_message(
     .with_conversation(conversation_id);
     state.connections.send_to_users(&recipients, envelope).await;
 
+    notify_message_recipients(&state, conversation_id, user.user_id, &message, &recipients).await?;
+
     Ok((StatusCode::CREATED, Json(message)))
+}
+
+/// Mentions and direct messages generate a `notification.created` event per
+/// recipient, respecting each recipient's `notification_preferences`
+/// (`docs/roadmap.md` Phase 5). At most one notification per recipient per
+/// message: a mentioned recipient gets `"mention"`, not also
+/// `"direct_message"`.
+async fn notify_message_recipients(
+    state: &AppState,
+    conversation_id: Id,
+    sender_id: Id,
+    message: &MessageDto,
+    recipients: &[Id],
+) -> Result<(), ApiError> {
+    if recipients.is_empty() {
+        return Ok(());
+    }
+
+    let mentioned_usernames = message
+        .body
+        .as_deref()
+        .map(namphar_vc_notifications::extract_mentions)
+        .unwrap_or_default();
+
+    let members = if mentioned_usernames.is_empty() {
+        Vec::new()
+    } else {
+        namphar_vc_messaging::list_members(&state.pool, conversation_id, sender_id).await?
+    };
+
+    let conversation =
+        namphar_vc_messaging::get_conversation(&state.pool, conversation_id, sender_id).await?;
+
+    for &recipient_id in recipients {
+        let mentioned = members.iter().any(|m| {
+            m.user_id == recipient_id
+                && mentioned_usernames.contains(&m.username.to_ascii_lowercase())
+        });
+
+        let notification = if mentioned {
+            namphar_vc_notifications::notify_mention(
+                &state.pool,
+                recipient_id,
+                sender_id,
+                conversation_id,
+                message.id,
+            )
+            .await?
+        } else if conversation.kind == "direct" {
+            namphar_vc_notifications::notify_direct_message(
+                &state.pool,
+                recipient_id,
+                sender_id,
+                conversation_id,
+                message.id,
+            )
+            .await?
+        } else {
+            None
+        };
+
+        if let Some(notification) = notification {
+            let envelope = Envelope::new(
+                EventType::NotificationCreated,
+                Some(sender_id),
+                json!({
+                    "id": notification.id,
+                    "kind": notification.kind,
+                    "payload": notification.payload,
+                    "created_at": namphar_vc_protocol::rfc3339(notification.created_at),
+                }),
+            );
+            state.connections.send_to_user(recipient_id, envelope).await;
+        }
+    }
+
+    Ok(())
 }
 
 pub async fn edit_message(

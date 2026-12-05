@@ -73,6 +73,7 @@ be introduced without breaking older clients mid-rollout.
 | Calls | `call.incoming`, `call.accepted`, `call.rejected`, `call.ended` |
 | WebRTC Signaling | `webrtc.offer`, `webrtc.answer`, `webrtc.ice_candidate` |
 | Voice Channels | `voice.channel.created`, `voice.channel.deleted`, `voice.channel.member_joined`, `voice.channel.member_left`, `voice.channel.member_updated` |
+| Notifications | `notification.created` |
 
 ## 4. Event Reference
 
@@ -503,6 +504,30 @@ payload today.
     "user_id": "018f1e3d-...",
     "is_muted": true,
     "is_speaking": false
+  }
+}
+```
+
+### 4.x Notifications
+
+#### `notification.created` (server → client)
+
+Sent to a single recipient when a `mention`/`direct_message`/`call_missed`
+notification is actually created for them (`docs/api/rest-api.md` §Notifications) —
+never sent at all when that recipient's `notification_preferences` suppress the
+`kind` in question, so a client should not infer "nothing happened" from its absence.
+`conversation_id`/`room_id` are both absent; the conversation/call, if any, is inside
+`payload`.
+
+```json
+{
+  "event_type": "notification.created",
+  "sender_id": "018f1e3d-...",
+  "payload": {
+    "id": "018f5011-...",
+    "kind": "mention",
+    "payload": { "actor_id": "018f1e3d-...", "conversation_id": "...", "message_id": "..." },
+    "created_at": "2026-01-01T00:00:00Z"
   }
 }
 ```

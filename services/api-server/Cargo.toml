@@ -15,6 +15,7 @@ namphar-vc-config = { version = "0.1.0", path = "../../crates/config" }
 namphar-vc-core = { version = "0.1.0", path = "../../crates/core" }
 namphar-vc-database = { version = "0.1.0", path = "../../crates/database" }
 namphar-vc-messaging = { version = "0.1.0", path = "../../crates/messaging" }
+namphar-vc-notifications = { version = "0.1.0", path = "../../crates/notifications" }
 namphar-vc-protocol = { version = "0.1.0", path = "../../crates/protocol" }
 namphar-vc-security = { version = "0.1.0", path = "../../crates/security" }
 namphar-vc-signaling = { version = "0.1.0", path = "../../crates/signaling" }

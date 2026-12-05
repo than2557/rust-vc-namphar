@@ -8,7 +8,7 @@ import { useAuthStore } from "../../stores/authStore";
 import { useCallStore } from "../../stores/callStore";
 import { useChatStore } from "../../stores/chatStore";
 import { useServerStore } from "../../stores/serverStore";
-import type { MessageDto } from "../../types/messaging";
+import type { MessageDto, NotificationDto } from "../../types/messaging";
 import { MessageThread } from "./MessageThread";
 
 function formatConversationLabel(conversation: {
@@ -58,6 +58,16 @@ export function ChatScreen() {
   const sendTyping = useChatStore((s) => s.sendTyping);
   const markRead = useChatStore((s) => s.markRead);
 
+  const notifications = useChatStore((s) => s.notifications);
+  const unreadNotificationCount = useChatStore((s) => s.unreadNotificationCount);
+  const notificationPreferences = useChatStore((s) => s.notificationPreferences);
+  const loadNotifications = useChatStore((s) => s.loadNotifications);
+  const loadUnreadNotificationCount = useChatStore((s) => s.loadUnreadNotificationCount);
+  const markNotificationRead = useChatStore((s) => s.markNotificationRead);
+  const markAllNotificationsRead = useChatStore((s) => s.markAllNotificationsRead);
+  const loadNotificationPreferences = useChatStore((s) => s.loadNotificationPreferences);
+  const updateNotificationPreferences = useChatStore((s) => s.updateNotificationPreferences);
+
   const callPhase = useCallStore((s) => s.phase);
   const loadServers = useServerStore((s) => s.loadServers);
 
@@ -88,12 +98,14 @@ export function ChatScreen() {
   const [searchResults, setSearchResults] = useState<MessageDto[] | null>(null);
   const [searchLoading, setSearchLoading] = useState(false);
   const [searchError, setSearchError] = useState<string | null>(null);
+  const [showNotifications, setShowNotifications] = useState(false);
 
   useEffect(() => {
     if (!accessToken) return;
     connectRealtime(accessToken);
     void loadConversations(accessToken);
     void loadServers(accessToken);
+    void loadUnreadNotificationCount(accessToken);
     return () => disconnectRealtime();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [accessToken]);
@@ -242,6 +254,43 @@ export function ChatScreen() {
     await handleOpenConversation(message.conversation_id);
   }
 
+  async function handleToggleNotifications() {
+    if (!accessToken) return;
+    const next = !showNotifications;
+    setShowNotifications(next);
+    if (next) {
+      await Promise.all([
+        loadNotifications(accessToken),
+        loadNotificationPreferences(accessToken),
+      ]);
+    }
+  }
+
+  async function handleOpenNotification(notification: NotificationDto) {
+    if (!accessToken) return;
+    if (!notification.read_at) {
+      await markNotificationRead(accessToken, notification.id);
+    }
+    const conversationId = notification.payload.conversation_id;
+    if (typeof conversationId === "string") {
+      setShowNotifications(false);
+      await handleOpenConversation(conversationId);
+    }
+  }
+
+  function notificationLabel(notification: NotificationDto): string {
+    switch (notification.kind) {
+      case "mention":
+        return `You were mentioned in ${conversationLabelFor(String(notification.payload.conversation_id))}`;
+      case "direct_message":
+        return `New message in ${conversationLabelFor(String(notification.payload.conversation_id))}`;
+      case "call_missed":
+        return "You missed a call";
+      default:
+        return notification.kind;
+    }
+  }
+
   async function handleToggleMembers() {
     if (!accessToken || !activeConversationId) return;
     const next = !showMembers;
@@ -293,12 +342,26 @@ export function ChatScreen() {
             <p className="text-sm font-semibold">{user?.display_name}</p>
             <p className="text-xs text-neutral-500">@{user?.username}</p>
           </div>
-          <button
-            onClick={() => void logout()}
-            className="rounded-md border border-neutral-700 px-2 py-1 text-xs hover:bg-neutral-900"
-          >
-            Log out
-          </button>
+          <div className="flex items-center gap-2">
+            <button
+              onClick={() => void handleToggleNotifications()}
+              title="Notifications"
+              className="relative rounded-md border border-neutral-700 px-2 py-1 text-xs hover:bg-neutral-900"
+            >
+              🔔
+              {unreadNotificationCount > 0 && (
+                <span className="absolute -right-1 -top-1 rounded-full bg-indigo-600 px-1 text-[10px] font-semibold">
+                  {unreadNotificationCount}
+                </span>
+              )}
+            </button>
+            <button
+              onClick={() => void logout()}
+              className="rounded-md border border-neutral-700 px-2 py-1 text-xs hover:bg-neutral-900"
+            >
+              Log out
+            </button>
+          </div>
         </div>
 
         {typeof view === "object" ? (
@@ -435,7 +498,90 @@ export function ChatScreen() {
             </div>
 
             <div className="flex-1 overflow-y-auto">
-              {searchResults !== null ? (
+              {showNotifications ? (
+                <>
+                  <div className="flex items-center justify-between px-4 py-2 text-xs text-neutral-500">
+                    <span>Notifications</span>
+                    <div className="flex gap-2">
+                      {unreadNotificationCount > 0 && (
+                        <button
+                          onClick={() =>
+                            accessToken && void markAllNotificationsRead(accessToken)
+                          }
+                          className="underline"
+                        >
+                          Mark all read
+                        </button>
+                      )}
+                      <button onClick={() => setShowNotifications(false)} className="underline">
+                        Back to conversations
+                      </button>
+                    </div>
+                  </div>
+                  {notificationPreferences && (
+                    <div className="flex flex-col gap-1 border-b border-neutral-900 px-4 py-2 text-xs text-neutral-400">
+                      <label className="flex items-center gap-2">
+                        <input
+                          type="checkbox"
+                          checked={notificationPreferences.mentions_enabled}
+                          onChange={(e) =>
+                            accessToken &&
+                            void updateNotificationPreferences(accessToken, {
+                              mentions_enabled: e.target.checked,
+                            })
+                          }
+                        />
+                        Mentions
+                      </label>
+                      <label className="flex items-center gap-2">
+                        <input
+                          type="checkbox"
+                          checked={notificationPreferences.direct_messages_enabled}
+                          onChange={(e) =>
+                            accessToken &&
+                            void updateNotificationPreferences(accessToken, {
+                              direct_messages_enabled: e.target.checked,
+                            })
+                          }
+                        />
+                        Direct messages
+                      </label>
+                      <label className="flex items-center gap-2">
+                        <input
+                          type="checkbox"
+                          checked={notificationPreferences.calls_enabled}
+                          onChange={(e) =>
+                            accessToken &&
+                            void updateNotificationPreferences(accessToken, {
+                              calls_enabled: e.target.checked,
+                            })
+                          }
+                        />
+                        Missed calls
+                      </label>
+                    </div>
+                  )}
+                  {notifications.length === 0 && (
+                    <p className="px-4 py-3 text-xs text-neutral-500">No notifications yet.</p>
+                  )}
+                  {notifications.map((notification) => (
+                    <button
+                      key={notification.id}
+                      onClick={() => void handleOpenNotification(notification)}
+                      className="flex w-full flex-col items-start gap-0.5 border-b border-neutral-900 px-4 py-2 text-left hover:bg-neutral-900"
+                    >
+                      <span
+                        className={`text-sm ${notification.read_at ? "text-neutral-500" : "text-neutral-100"}`}
+                      >
+                        {notificationLabel(notification)}
+                      </span>
+                      {!notification.read_at && (
+                        <span className="h-1.5 w-1.5 rounded-full bg-indigo-500" />
+                      )}
+                    </button>
+                  ))}
+                </>
+              ) : searchResults !== null ? (
                 <>
                   <div className="flex items-center justify-between px-4 py-2 text-xs text-neutral-500">
                     <span>

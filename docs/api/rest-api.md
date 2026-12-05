@@ -610,6 +610,109 @@ unmatched or empty query is a normal empty result, not an error.
 
 ---
 
+## Notifications
+
+The `notifications`/`notification_preferences` domain (`docs/database/erd.md` §4,
+`docs/roadmap.md` Phase 5). Distinct from `GET /settings`'s
+`notification_prefs`/`notification_preferences` bag above — this is the stable,
+structured set the backend actually queries to decide whether to create a
+notification; `GET /settings`'s copy is a client-convenience preferences store and
+isn't wired to anything yet.
+
+A notification is currently created for three kinds of event, each gated by its own
+preference toggle:
+
+| `kind`           | Created when…                                              | Gated by                     |
+| ---------------- | ----------------------------------------------------------- | ----------------------------- |
+| `mention`        | a message contains `@username` for a conversation member    | `mentions_enabled`             |
+| `direct_message` | a message is sent in a `"direct"` conversation               | `direct_messages_enabled`      |
+| `call_missed`    | a 1:1 call ends while still `ringing` (never accepted)        | `calls_enabled`                |
+
+At most one notification is created per recipient per message — a mentioned
+recipient gets `mention`, never also `direct_message` for the same message. A missed
+call notifies the callee (not whoever ended the call), unless the callee is the one
+who ended it themselves. `kind` has no CHECK constraint in the schema; the set above
+is an application-level contract, not an enforced one.
+
+### `GET /notifications`
+
+Keyset-paginated, newest-first notification history for the caller — same
+`before`/`limit`/`next_cursor` shape as `GET /conversations/{id}/messages`.
+
+Query:
+```
+GET /notifications?limit=50&before=<cursor>
+```
+
+Response `200 OK`:
+```json
+{
+  "data": [
+    {
+      "id": "...",
+      "kind": "mention",
+      "payload": { "actor_id": "...", "conversation_id": "...", "message_id": "..." },
+      "read_at": null,
+      "created_at": "2026-01-01T00:00:00Z"
+    }
+  ],
+  "next_cursor": null
+}
+```
+
+`payload` shape depends on `kind`: `mention`/`direct_message` carry `actor_id`,
+`conversation_id`, `message_id`; `call_missed` carries `actor_id`, `call_id`.
+
+### `GET /notifications/unread-count`
+
+Response `200 OK`:
+```json
+{ "unread_count": 3 }
+```
+
+### `POST /notifications/{notification_id}/read`
+
+Marks one notification read. Idempotent-safe: marking an already-read notification is
+a no-op, not an error. A notification that doesn't exist or isn't the caller's returns
+`404 not_found` (not `403 forbidden` — existence isn't distinguishable from "not
+yours" without leaking it).
+
+Response `200 OK`: the updated notification (same shape as a `GET /notifications`
+entry).
+
+### `POST /notifications/read-all`
+
+Marks every one of the caller's unread notifications read.
+
+Response `204 No Content`.
+
+### `GET /notifications/preferences`
+
+Response `200 OK`:
+```json
+{
+  "mentions_enabled": true,
+  "direct_messages_enabled": true,
+  "calls_enabled": true
+}
+```
+
+No row is created at registration — a user with no `notification_preferences` row
+gets this default (all enabled), not a `404`.
+
+### `PATCH /notifications/preferences`
+
+Partial update; an omitted field keeps its current (or default) value.
+
+Request:
+```json
+{ "direct_messages_enabled": false }
+```
+
+Response `200 OK`: full updated preferences (same shape as the `GET` above).
+
+---
+
 ## Voice
 
 ### `POST /voice/calls`

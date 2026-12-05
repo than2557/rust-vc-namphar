@@ -6,6 +6,7 @@ members = [
     "crates/auth",
     "crates/database",
     "crates/messaging",
+    "crates/notifications",
     "crates/signaling",
     "crates/voice",
     "crates/protocol",

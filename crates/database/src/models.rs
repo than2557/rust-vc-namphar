@@ -183,3 +183,31 @@ pub struct MessageReactionSummary {
     pub count: i64,
     pub me: bool,
 }
+
+/// A `notifications` row (Phase 5 — `docs/database/erd.md` §4). `kind` has
+/// no CHECK constraint in the schema; `crates/notifications` treats
+/// `"mention" | "direct_message" | "call_missed"` as the current
+/// application-level contract. `payload` is an arbitrary JSONB bag so new
+/// kinds don't need schema churn.
+#[derive(Debug, Clone, sqlx::FromRow)]
+pub struct Notification {
+    pub id: Id,
+    pub user_id: Id,
+    pub kind: String,
+    pub payload: serde_json::Value,
+    pub read_at: Option<OffsetDateTime>,
+    pub created_at: OffsetDateTime,
+}
+
+/// A `notification_preferences` row. No row is created at registration
+/// (`UserRepository::create` doesn't insert one) — absence means "all
+/// enabled", handled by `crates/notifications::get_preferences`'s default,
+/// not by a row-per-user invariant.
+#[derive(Debug, Clone, sqlx::FromRow)]
+pub struct NotificationPreferences {
+    pub user_id: Id,
+    pub mentions_enabled: bool,
+    pub direct_messages_enabled: bool,
+    pub calls_enabled: bool,
+    pub updated_at: OffsetDateTime,
+}
