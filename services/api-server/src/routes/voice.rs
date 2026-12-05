@@ -25,6 +25,12 @@ pub async fn place_call(
     user: AuthUser,
     Json(body): Json<CreateCallRequest>,
 ) -> Result<Json<CallDto>, ApiError> {
+    state
+        .rate_limiters
+        .call_initiation_per_account
+        .check(&user.user_id.to_string())
+        .map_err(namphar_vc_core::AppError::RateLimited)?;
+
     let call = namphar_vc_voice::place_call(&state.pool, user.user_id, body.callee_id).await?;
 
     let envelope = Envelope::new(
@@ -287,6 +293,12 @@ pub async fn mint_channel_token(
     user: AuthUser,
     Path(channel_id): Path<Id>,
 ) -> Result<Json<ChannelTokenResponse>, ApiError> {
+    state
+        .rate_limiters
+        .channel_token_mint_per_account
+        .check(&user.user_id.to_string())
+        .map_err(namphar_vc_core::AppError::RateLimited)?;
+
     let (response, implicit_join) = namphar_vc_voice::mint_channel_token(
         &state.pool,
         sfu.as_ref(),

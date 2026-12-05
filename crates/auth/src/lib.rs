@@ -144,10 +144,26 @@ pub async fn refresh(
     let users = UserRepository::new(pool);
 
     let incoming_hash = jwt::hash_refresh_token(&req.refresh_token);
-    let session = sessions
-        .find_active_by_refresh_hash(&incoming_hash)
-        .await?
-        .ok_or(AppError::Unauthorized)?;
+    let session = match sessions.find_active_by_refresh_hash(&incoming_hash).await? {
+        Some(session) => session,
+        None => {
+            // Not the current refresh token for any active session. If it's
+            // the *previous* hash of some session, that token was already
+            // rotated away and is being replayed — e.g. a stolen refresh
+            // token used after the legitimate client already refreshed.
+            // Treat this as compromise: revoke the whole session rather than
+            // just rejecting the one request.
+            if let Some(reused) = sessions.find_by_previous_hash(&incoming_hash).await? {
+                tracing::warn!(
+                    session_id = %reused.id,
+                    user_id = %reused.user_id,
+                    "refresh token reuse detected, revoking session"
+                );
+                sessions.revoke(reused.id).await?;
+            }
+            return Err(AppError::Unauthorized);
+        }
+    };
 
     let user = users
         .find_by_id(session.user_id)
@@ -174,8 +190,21 @@ pub async fn refresh(
     })
 }
 
-pub async fn logout(pool: &PgPool, session_id: namphar_vc_common::Id) -> Result<(), AppError> {
-    SessionRepository::new(pool).revoke(session_id).await?;
+/// `all_devices` revokes every active session for `user_id` (log out
+/// everywhere, `docs/security/security-model.md` §5) instead of just the
+/// caller's own `session_id`.
+pub async fn logout(
+    pool: &PgPool,
+    user_id: namphar_vc_common::Id,
+    session_id: namphar_vc_common::Id,
+    all_devices: bool,
+) -> Result<(), AppError> {
+    let sessions = SessionRepository::new(pool);
+    if all_devices {
+        sessions.revoke_all_for_user(user_id).await?;
+    } else {
+        sessions.revoke(session_id).await?;
+    }
     Ok(())
 }
 

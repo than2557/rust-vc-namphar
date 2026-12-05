@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "\n            SELECT id, user_id, device_id, refresh_token_hash, current_access_token_id,\n                   user_agent, ip_address, expires_at, revoked_at, created_at, updated_at\n            FROM user_sessions\n            WHERE refresh_token_hash = $1 AND revoked_at IS NULL AND expires_at > now()\n            ",
+  "query": "\n            UPDATE user_sessions\n            SET previous_refresh_token_hash = refresh_token_hash,\n                refresh_token_hash = $2,\n                current_access_token_id = $3,\n                expires_at = $4,\n                updated_at = now()\n            WHERE id = $1 AND revoked_at IS NULL\n            RETURNING id, user_id, device_id, refresh_token_hash, previous_refresh_token_hash,\n                      current_access_token_id, user_agent, ip_address, expires_at, revoked_at,\n                      created_at, updated_at\n            ",
   "describe": {
     "columns": [
       {
@@ -49,6 +49,17 @@
       },
       {
         "ordinal": 4,
+        "name": "previous_refresh_token_hash",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "user_sessions",
+            "name": "previous_refresh_token_hash"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
         "name": "current_access_token_id",
         "type_info": "Uuid",
         "origin": {
@@ -59,7 +70,7 @@
         }
       },
       {
-        "ordinal": 5,
+        "ordinal": 6,
         "name": "user_agent",
         "type_info": "Text",
         "origin": {
@@ -70,7 +81,7 @@
         }
       },
       {
-        "ordinal": 6,
+        "ordinal": 7,
         "name": "ip_address",
         "type_info": "Text",
         "origin": {
@@ -81,7 +92,7 @@
         }
       },
       {
-        "ordinal": 7,
+        "ordinal": 8,
         "name": "expires_at",
         "type_info": "Timestamptz",
         "origin": {
@@ -92,7 +103,7 @@
         }
       },
       {
-        "ordinal": 8,
+        "ordinal": 9,
         "name": "revoked_at",
         "type_info": "Timestamptz",
         "origin": {
@@ -103,7 +114,7 @@
         }
       },
       {
-        "ordinal": 9,
+        "ordinal": 10,
         "name": "created_at",
         "type_info": "Timestamptz",
         "origin": {
@@ -114,7 +125,7 @@
         }
       },
       {
-        "ordinal": 10,
+        "ordinal": 11,
         "name": "updated_at",
         "type_info": "Timestamptz",
         "origin": {
@@ -127,7 +138,10 @@
     ],
     "parameters": {
       "Left": [
-        "Text"
+        "Uuid",
+        "Text",
+        "Uuid",
+        "Timestamptz"
       ]
     },
     "nullable": [
@@ -138,11 +152,12 @@
       true,
       true,
       true,
+      true,
       false,
       true,
       false,
       false
     ]
   },
-  "hash": "b9cba2a701754b09f6a6f46b7e91a165f41f51b9346d45a47d052cdbec24c1d3"
+  "hash": "9d799675544d5afb232e51db122a239452b62319dc3860e0465c7b29bac3577d"
 }

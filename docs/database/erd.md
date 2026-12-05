@@ -62,6 +62,7 @@ erDiagram
         uuid user_id FK
         uuid device_id FK
         text refresh_token_hash "hashed, never stored plaintext"
+        text previous_refresh_token_hash "prior hash, for reuse detection on rotation"
         text ip_address
         text user_agent
         timestamptz expires_at
@@ -94,15 +95,20 @@ Notes:
   soft-deleted rows, i.e. `UNIQUE (username) WHERE deleted_at IS NULL`, so a deleted
   account's username/email can be reused).
 - `user_sessions` models one row per **refresh-token-bearing session**, bound to a
-  `device_id`. Revocation (logout, "log out other devices", password change) is a
-  targeted `UPDATE user_sessions SET revoked_at = now()` rather than a delete, preserving
-  an audit trail. Indexed on `(user_id, revoked_at)` for "list active sessions" and on
-  `refresh_token_hash` for O(1) lookup during token refresh.
+  `device_id`. Revocation (logout, "log out other devices"/"log out everywhere", password
+  change) is a targeted `UPDATE user_sessions SET revoked_at = now()` rather than a
+  delete, preserving an audit trail. Indexed on `(user_id, revoked_at)` for "list active
+  sessions" and on `refresh_token_hash` for O(1) lookup during token refresh.
+  `previous_refresh_token_hash` records the hash each rotation just replaced (set from
+  the row's own pre-update value, so rotation stays a single-row `UPDATE`), indexed
+  separately, so a replayed stale refresh token can be recognized as reuse — distinct from
+  "never existed" — and the session revoked (`docs/security/security-model.md` §5).
 - `devices.public_key` is reserved, unused today — a deliberate placeholder so a future
   E2EE design (per-device key material) has a natural home without a schema migration
   that touches unrelated tables (see `docs/security/security-model.md`, §"Designing for
   future E2EE").
-- Index: `devices(user_id)`, `user_sessions(user_id)`, `user_sessions(device_id)`.
+- Index: `devices(user_id)`, `user_sessions(user_id)`, `user_sessions(device_id)`,
+  `user_sessions(previous_refresh_token_hash) WHERE previous_refresh_token_hash IS NOT NULL`.
 - `user_profiles` holds only the fields a user *edits* after registration
   (`PATCH /users/me`, avatar upload) — `display_name` lives on `users` itself (set at
   registration, editable via the same `PATCH /users/me`). No `user_profiles` row exists

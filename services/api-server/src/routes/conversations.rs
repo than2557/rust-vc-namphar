@@ -187,6 +187,12 @@ pub async fn send_message(
     Path(conversation_id): Path<Id>,
     Json(body): Json<CreateMessageRequest>,
 ) -> Result<(StatusCode, Json<MessageDto>), ApiError> {
+    state
+        .rate_limiters
+        .message_send_per_account
+        .check(&user.user_id.to_string())
+        .map_err(namphar_vc_core::AppError::RateLimited)?;
+
     let (message, recipients) =
         namphar_vc_messaging::send_message(&state.pool, conversation_id, user.user_id, &body.body)
             .await?;

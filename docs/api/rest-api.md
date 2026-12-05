@@ -47,7 +47,7 @@ throughout:
 | 409 | `conflict`, `already_exists` | State conflict (e.g. duplicate username) |
 | 413 | `payload_too_large` | Upload/body exceeds configured limit |
 | 422 | `unprocessable_entity` | Well-formed but semantically invalid (e.g. room already full) |
-| 429 | `rate_limited` | Rate limit exceeded (see `docs/security/security-model.md`) |
+| 429 | `rate_limited` | Rate limit exceeded (see `docs/security/security-model.md`); the response carries a `Retry-After` header, in seconds |
 | 500 | `internal_error` | Unexpected server error |
 
 ### Pagination
@@ -98,7 +98,7 @@ Response `201 Created`:
 ```
 
 Errors: `409 already_exists` (username/email taken), `400 validation_error` (weak
-password, invalid email format).
+password, invalid email format), `429 rate_limited` (per-IP).
 
 ### `POST /auth/login`
 
@@ -515,7 +515,7 @@ Request:
 Response `201 Created`: created message object (same shape as in the list above).
 
 Errors: `403 forbidden` (not a member / conversation is read-only for this role),
-`422 validation_error` (empty body).
+`422 validation_error` (empty body), `429 rate_limited` (per-account send rate).
 
 ### `PATCH /messages/{message_id}`
 
@@ -772,7 +772,7 @@ Response `201 Created`:
 ```
 
 Errors: `422 unprocessable_entity` (`code: "already_in_call"` if either party is already
-on an active call).
+on an active call), `429 rate_limited` (per-account call-initiation rate).
 
 ### `POST /voice/calls/{call_id}/accept`
 
@@ -937,7 +937,8 @@ Response `200 OK`:
 }
 ```
 
-Errors: `403 forbidden`, `422 unprocessable_entity` (`code: "channel_full"`).
+Errors: `403 forbidden`, `422 unprocessable_entity` (`code: "channel_full"`),
+`429 rate_limited` (per-account token-mint rate).
 
 ### `POST /voice/channels/{channel_id}/kick`
 

@@ -32,8 +32,9 @@ impl<'a> SessionRepository<'a> {
                 (id, user_id, device_id, refresh_token_hash, current_access_token_id,
                  user_agent, ip_address, expires_at)
             VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
-            RETURNING id, user_id, device_id, refresh_token_hash, current_access_token_id,
-                      user_agent, ip_address, expires_at, revoked_at, created_at, updated_at
+            RETURNING id, user_id, device_id, refresh_token_hash, previous_refresh_token_hash,
+                      current_access_token_id, user_agent, ip_address, expires_at, revoked_at,
+                      created_at, updated_at
             "#,
             id,
             user_id,
@@ -57,8 +58,9 @@ impl<'a> SessionRepository<'a> {
         sqlx::query_as!(
             UserSession,
             r#"
-            SELECT id, user_id, device_id, refresh_token_hash, current_access_token_id,
-                   user_agent, ip_address, expires_at, revoked_at, created_at, updated_at
+            SELECT id, user_id, device_id, refresh_token_hash, previous_refresh_token_hash,
+                   current_access_token_id, user_agent, ip_address, expires_at, revoked_at,
+                   created_at, updated_at
             FROM user_sessions
             WHERE refresh_token_hash = $1 AND revoked_at IS NULL AND expires_at > now()
             "#,
@@ -68,12 +70,35 @@ impl<'a> SessionRepository<'a> {
         .await
     }
 
+    /// Looks up a session whose refresh token was rotated away from this
+    /// exact hash — a hit means `refresh_token_hash` is a *replayed* token,
+    /// regardless of whether the session is currently revoked or expired.
+    pub async fn find_by_previous_hash(
+        &self,
+        previous_refresh_token_hash: &str,
+    ) -> Result<Option<UserSession>, sqlx::Error> {
+        sqlx::query_as!(
+            UserSession,
+            r#"
+            SELECT id, user_id, device_id, refresh_token_hash, previous_refresh_token_hash,
+                   current_access_token_id, user_agent, ip_address, expires_at, revoked_at,
+                   created_at, updated_at
+            FROM user_sessions
+            WHERE previous_refresh_token_hash = $1
+            "#,
+            previous_refresh_token_hash,
+        )
+        .fetch_optional(self.pool)
+        .await
+    }
+
     pub async fn find_by_id(&self, id: Id) -> Result<Option<UserSession>, sqlx::Error> {
         sqlx::query_as!(
             UserSession,
             r#"
-            SELECT id, user_id, device_id, refresh_token_hash, current_access_token_id,
-                   user_agent, ip_address, expires_at, revoked_at, created_at, updated_at
+            SELECT id, user_id, device_id, refresh_token_hash, previous_refresh_token_hash,
+                   current_access_token_id, user_agent, ip_address, expires_at, revoked_at,
+                   created_at, updated_at
             FROM user_sessions
             WHERE id = $1
             "#,
@@ -87,6 +112,11 @@ impl<'a> SessionRepository<'a> {
     /// expiry on the *same* session row in one statement, so the previous
     /// refresh token is immediately unusable (`find_active_by_refresh_hash`
     /// will no longer match it) without needing a separate revoke step.
+    /// `previous_refresh_token_hash` is set from the row's pre-update
+    /// `refresh_token_hash` (standard SQL `SET` semantics — no extra
+    /// parameter needed), so a replay of this now-stale token can later be
+    /// recognized by `find_by_previous_hash` instead of looking identical to
+    /// a token that never existed.
     pub async fn rotate(
         &self,
         id: Id,
@@ -98,13 +128,15 @@ impl<'a> SessionRepository<'a> {
             UserSession,
             r#"
             UPDATE user_sessions
-            SET refresh_token_hash = $2,
+            SET previous_refresh_token_hash = refresh_token_hash,
+                refresh_token_hash = $2,
                 current_access_token_id = $3,
                 expires_at = $4,
                 updated_at = now()
             WHERE id = $1 AND revoked_at IS NULL
-            RETURNING id, user_id, device_id, refresh_token_hash, current_access_token_id,
-                      user_agent, ip_address, expires_at, revoked_at, created_at, updated_at
+            RETURNING id, user_id, device_id, refresh_token_hash, previous_refresh_token_hash,
+                      current_access_token_id, user_agent, ip_address, expires_at, revoked_at,
+                      created_at, updated_at
             "#,
             id,
             new_refresh_token_hash,
@@ -119,6 +151,20 @@ impl<'a> SessionRepository<'a> {
         sqlx::query!(
             r#"UPDATE user_sessions SET revoked_at = now(), updated_at = now() WHERE id = $1"#,
             id,
+        )
+        .execute(self.pool)
+        .await?;
+        Ok(())
+    }
+
+    /// Revokes every still-active session for a user — "log out everywhere"
+    /// (`docs/security/security-model.md` §5), not just the caller's own
+    /// session id.
+    pub async fn revoke_all_for_user(&self, user_id: Id) -> Result<(), sqlx::Error> {
+        sqlx::query!(
+            r#"UPDATE user_sessions SET revoked_at = now(), updated_at = now()
+               WHERE user_id = $1 AND revoked_at IS NULL"#,
+            user_id,
         )
         .execute(self.pool)
         .await?;

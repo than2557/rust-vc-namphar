@@ -419,6 +419,13 @@ export function ChatScreen() {
             >
               Log out
             </button>
+            <button
+              onClick={() => void logout(true)}
+              title="Revoke every session on every device"
+              className="rounded-md border border-neutral-700 px-2 py-1 text-xs hover:bg-neutral-900"
+            >
+              Log out everywhere
+            </button>
           </div>
         </div>
 

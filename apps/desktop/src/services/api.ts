@@ -112,10 +112,11 @@ export function refresh(refreshToken: string): Promise<AuthResponse> {
   });
 }
 
-export function logout(accessToken: string): Promise<void> {
+export function logout(accessToken: string, allDevices = false): Promise<void> {
   return request<void>("/auth/logout", {
     method: "POST",
     headers: { Authorization: `Bearer ${accessToken}` },
+    body: JSON.stringify({ all_devices: allDevices }),
   });
 }
 

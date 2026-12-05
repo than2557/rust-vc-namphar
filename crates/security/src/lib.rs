@@ -6,9 +6,11 @@
 
 pub mod jwt;
 pub mod password;
+pub mod rate_limit;
 
 pub use jwt::{AccessClaims, JwtKeys, RefreshTokenPair};
 pub use password::{PasswordError, hash_password, verify_password};
+pub use rate_limit::{RateLimit, RateLimiters};
 
 #[derive(Debug, thiserror::Error)]
 pub enum SecurityError {

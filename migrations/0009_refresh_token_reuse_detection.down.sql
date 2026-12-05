@@ -1,0 +1,2 @@
+DROP INDEX idx_user_sessions_previous_refresh_token_hash;
+ALTER TABLE user_sessions DROP COLUMN previous_refresh_token_hash;

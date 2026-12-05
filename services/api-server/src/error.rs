@@ -16,6 +16,19 @@ impl From<AppError> for ApiError {
 
 impl IntoResponse for ApiError {
     fn into_response(self) -> Response {
+        if let AppError::RateLimited(retry_after) = &self.0 {
+            let retry_after_secs = retry_after.as_secs().max(1).to_string();
+            return (
+                StatusCode::TOO_MANY_REQUESTS,
+                [(axum::http::header::RETRY_AFTER, retry_after_secs)],
+                Json(ErrorResponse::new(
+                    "rate_limited",
+                    "too many requests, please slow down".to_string(),
+                )),
+            )
+                .into_response();
+        }
+
         let (status, code, message) = match &self.0 {
             AppError::NotFound => (StatusCode::NOT_FOUND, "not_found", self.0.to_string()),
             AppError::Conflict(_) => (StatusCode::CONFLICT, "conflict", self.0.to_string()),
@@ -50,6 +63,8 @@ impl IntoResponse for ApiError {
                     "an unexpected error occurred".to_string(),
                 )
             }
+            // Handled by the early return above.
+            AppError::RateLimited(_) => unreachable!(),
         };
 
         (status, Json(ErrorResponse::new(code, message))).into_response()

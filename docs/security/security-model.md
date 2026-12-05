@@ -56,16 +56,23 @@ end-to-end encryption).
   session.
 - **Reuse detection.** Because refresh tokens are rotated, presenting an
   already-rotated-away (i.e. previously used, now-stale) refresh token is treated as a
-  signal of possible token theft: the server revokes the entire session family tied to
-  that token lineage rather than merely rejecting the one request, and the legitimate
-  user is forced to re-authenticate. This bounds the blast radius of a leaked refresh
-  token to the window before its first reuse-driven rotation, rather than its full
-  nominal lifetime.
+  signal of possible token theft: the server revokes the session tied to that token
+  rather than merely rejecting the one request, and the legitimate user is forced to
+  re-authenticate. This bounds the blast radius of a leaked refresh token to the window
+  before its first reuse-driven rotation, rather than its full nominal lifetime.
+  Implementation: `user_sessions.rotate()` keeps rotation a single-row update (no
+  separate lineage/family table), but each rotation also stashes the hash it just
+  replaced in `user_sessions.previous_refresh_token_hash`. A refresh request whose
+  presented token doesn't match any session's *current* hash is checked against this
+  "previous hash" column; a hit means the token was valid once but has since been
+  superseded — i.e. reuse — and the matching session is revoked immediately.
 - **Session revocation.** `user_sessions.revoked_at` provides explicit, queryable
   revocation independent of expiry — `POST /auth/logout`, `DELETE /devices/{device_id}`,
   and the reuse-detection path above all revoke by setting this column, and every
   refresh/WS-auth check consults it (an unexpired-but-revoked token is rejected exactly
-  like an expired one).
+  like an expired one). `POST /auth/logout` accepts an `{"all_devices": bool}` body: when
+  `true`, every active session for the account is revoked (log out everywhere), not just
+  the caller's own.
 
 ### 3.2 Secure local credential storage
 
@@ -101,18 +108,31 @@ end-to-end encryption).
 
 ## 5. Rate Limiting
 
-Rate limiting lives in `crates/security` as Axum middleware applied at two granularities:
+Rate limiting lives in `crates/security::rate_limit` as an in-process, `governor`-backed
+keyed limiter (`RateLimit`/`RateLimiters`), held in `AppState` and checked inline at the
+top of each handler body — not Axum middleware — matching this codebase's existing
+convention of inline authorization/business-rule checks (permission checks, membership
+checks, etc.) rather than a `tower::Layer`. Applied at two granularities:
 
-- **Per-IP**, primarily to blunt unauthenticated-endpoint abuse (`/auth/register`,
-  `/auth/login`) regardless of account targeting.
-- **Per-account**, primarily to bound the damage of a compromised or malicious client
-  against authenticated endpoints (message send rate, call-initiation rate, token-mint
-  rate on `/voice/rooms/{id}/token`) and to blunt credential-stuffing against a specific
-  account's login attempts even if distributed across many source IPs.
+- **Per-IP**, to blunt unauthenticated-endpoint abuse regardless of account targeting:
+  `POST /auth/register` (5/hour), `POST /auth/login` (20/minute).
+- **Per-account**, to bound the damage of a compromised or malicious client against
+  authenticated endpoints — `POST /conversations/{id}/messages` (10/second),
+  `POST /voice/calls` (5/minute), `POST /voice/channels/{channel_id}/token`
+  (20/minute) — and to blunt credential-stuffing against a specific account's login
+  attempts even when distributed across many source IPs: `POST /auth/login` is also
+  checked per-account (10/minute, keyed by the attempted `username_or_email`),
+  independent of the per-IP check above.
 
 Rate-limited responses use `429` with `code: "rate_limited"` (see
-`docs/api/rest-api.md`), including a `Retry-After`-style hint where practical so
+`docs/api/rest-api.md`) and always carry a `Retry-After` header (seconds) so
 well-behaved clients can back off rather than hot-loop retries.
+
+This is in-memory per process: adequate for a single-instance Mode A (self-hosted)
+deployment (`docs/architecture/deployment.md`), but a multi-instance Mode B deployment
+would need a shared backend (Redis) to enforce limits consistently across instances —
+`crates/config::redis_url` is read but not yet wired to anything, so that's a known
+limitation, not an oversight.
 
 ## 6. Input Validation
 

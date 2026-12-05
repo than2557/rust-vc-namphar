@@ -67,6 +67,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         jwt_keys,
         config: Arc::new(config),
         connections: Arc::new(namphar_vc_signaling::ConnectionRegistry::new()),
+        rate_limiters: Arc::new(namphar_vc_security::RateLimiters::default()),
     };
 
     let app = routes::build_router(state, sfu, attachments, avatars);

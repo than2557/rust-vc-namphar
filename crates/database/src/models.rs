@@ -50,6 +50,10 @@ pub struct UserSession {
     pub user_id: Id,
     pub device_id: Option<Id>,
     pub refresh_token_hash: String,
+    /// The hash this session's `refresh_token_hash` replaced on its last
+    /// rotation, if any — lets a replayed, already-rotated refresh token be
+    /// recognized as reuse instead of just "not found" (`SessionRepository::rotate`).
+    pub previous_refresh_token_hash: Option<String>,
     pub current_access_token_id: Option<Id>,
     pub user_agent: Option<String>,
     pub ip_address: Option<String>,

@@ -25,6 +25,14 @@ pub struct RefreshRequest {
     pub refresh_token: String,
 }
 
+#[derive(Debug, Clone, Default, Deserialize)]
+pub struct LogoutRequest {
+    /// When `true`, revokes every active session for the account instead of
+    /// just the caller's own ("log out everywhere").
+    #[serde(default)]
+    pub all_devices: bool,
+}
+
 #[derive(Debug, Clone, Serialize)]
 pub struct AuthResponse {
     pub user: UserDto,

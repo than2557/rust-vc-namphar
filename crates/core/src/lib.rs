@@ -33,6 +33,11 @@ pub enum AppError {
     /// instead of `422`.
     #[error("payload too large: {0}")]
     PayloadTooLarge(String),
+    /// A per-IP or per-account quota (`docs/security/security-model.md` §5)
+    /// was exceeded; the duration is how long the caller should wait before
+    /// retrying, surfaced as a `Retry-After` header.
+    #[error("rate limited, retry after {0:?}")]
+    RateLimited(std::time::Duration),
     #[error("internal error")]
     Internal(#[source] Box<dyn std::error::Error + Send + Sync>),
 }
@@ -74,4 +79,5 @@ pub struct AppState {
     pub jwt_keys: namphar_vc_security::JwtKeys,
     pub config: Arc<AppConfig>,
     pub connections: Arc<namphar_vc_signaling::ConnectionRegistry>,
+    pub rate_limiters: Arc<namphar_vc_security::RateLimiters>,
 }

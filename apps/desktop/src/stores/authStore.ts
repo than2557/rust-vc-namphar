@@ -13,7 +13,7 @@ interface AuthState {
   bootstrap: () => Promise<void>;
   login: (usernameOrEmail: string, password: string) => Promise<void>;
   register: (data: RegisterRequest) => Promise<void>;
-  logout: () => Promise<void>;
+  logout: (allDevices?: boolean) => Promise<void>;
   clearError: () => void;
   updateProfile: (update: UpdateCurrentUserRequest) => Promise<void>;
   uploadAvatar: (file: File) => Promise<void>;
@@ -78,11 +78,11 @@ export const useAuthStore = create<AuthState>((set, get) => ({
     }
   },
 
-  logout: async () => {
+  logout: async (allDevices = false) => {
     const { accessToken } = get();
     try {
       if (accessToken) {
-        await api.logout(accessToken);
+        await api.logout(accessToken, allDevices);
       }
     } finally {
       await clearRefreshToken();
