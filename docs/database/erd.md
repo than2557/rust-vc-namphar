@@ -192,6 +192,11 @@ Notes:
   requirement — whereas the `messages` row itself is soft-deleted (`deleted_at`) so edit
   history / moderation audit and "this message was deleted" tombstone rendering remain
   possible.
+- `messages.content` (Phase 5 message search, `GET /messages/search`) is indexed with a
+  GIN index over `to_tsvector('english', content)` — a concrete query pattern that needed
+  it, per this doc's own precedent in the Notifications domain below. A soft-deleted
+  message's `content` is already `NULL` (cleared by the delete itself), so tombstones are
+  excluded from the index/search results without any extra filtering being load-bearing.
 - `message_receipts` uses `(message_id, user_id)` as PK with `status` upgradeable from
   `delivered` to `read` via `UPSERT ... ON CONFLICT DO UPDATE`, which is also what gives
   the `message.delivered`/`message.read` WebSocket events their idempotency (see

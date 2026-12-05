@@ -3,6 +3,7 @@ import * as api from "../services/api";
 import { RealtimeClient } from "../services/realtime";
 import { useAuthStore } from "./authStore";
 import type {
+  AttachmentDto,
   ConversationDto,
   ConversationMembershipDto,
   MessageDto,
@@ -25,6 +26,18 @@ interface MessageUpdatedPayload {
 
 interface MessageDeletedPayload {
   id: string;
+}
+
+interface ReactionChangedPayload {
+  message_id: string;
+  emoji: string;
+  count: number;
+  user_id: string;
+}
+
+interface AttachmentAddedPayload {
+  message_id: string;
+  attachment: AttachmentDto;
 }
 
 interface TypingPayload {
@@ -53,6 +66,13 @@ interface ChatState {
   conversations: ConversationDto[];
   activeConversationId: string | null;
   messagesByConversation: Record<string, MessageDto[]>;
+  // Separate from `messagesByConversation` having an entry: a `message.created`
+  // broadcast for a conversation the user hasn't opened yet in this session
+  // populates `messagesByConversation` with just that one live message, which
+  // must not be mistaken by `openConversation` for "history already fetched"
+  // (that bug made the real history page, and any earlier messages/tombstones,
+  // silently never load once a live message beat the user to opening a chat).
+  historyLoadedByConversation: Record<string, boolean>;
   nextCursorByConversation: Record<string, string | null>;
   typingByConversation: Record<string, boolean>;
   membersByConversation: Record<string, ConversationMembershipDto[]>;
@@ -66,7 +86,7 @@ interface ChatState {
   loadConversations: (accessToken: string) => Promise<void>;
   openConversation: (accessToken: string, conversationId: string) => Promise<void>;
   loadOlderMessages: (accessToken: string, conversationId: string) => Promise<void>;
-  sendMessage: (accessToken: string, conversationId: string, body: string) => Promise<void>;
+  sendMessage: (accessToken: string, conversationId: string, body: string) => Promise<MessageDto>;
   editMessage: (
     accessToken: string,
     conversationId: string,
@@ -77,6 +97,24 @@ interface ChatState {
     accessToken: string,
     conversationId: string,
     messageId: string,
+  ) => Promise<void>;
+  addReaction: (
+    accessToken: string,
+    conversationId: string,
+    messageId: string,
+    emoji: string,
+  ) => Promise<void>;
+  removeReaction: (
+    accessToken: string,
+    conversationId: string,
+    messageId: string,
+    emoji: string,
+  ) => Promise<void>;
+  uploadAttachment: (
+    accessToken: string,
+    conversationId: string,
+    messageId: string,
+    file: File,
   ) => Promise<void>;
   startDirectConversation: (accessToken: string, username: string) => Promise<ConversationDto>;
   createGroupConversation: (
@@ -103,6 +141,7 @@ export const useChatStore = create<ChatState>((set, get) => ({
   conversations: [],
   activeConversationId: null,
   messagesByConversation: {},
+  historyLoadedByConversation: {},
   nextCursorByConversation: {},
   typingByConversation: {},
   membersByConversation: {},
@@ -145,7 +184,7 @@ export const useChatStore = create<ChatState>((set, get) => ({
       ),
     }));
 
-    if (get().messagesByConversation[conversationId]) {
+    if (get().historyLoadedByConversation[conversationId]) {
       return;
     }
     const page = await api.listMessages(accessToken, conversationId, { limit: 50 });
@@ -153,6 +192,10 @@ export const useChatStore = create<ChatState>((set, get) => ({
       messagesByConversation: {
         ...state.messagesByConversation,
         [conversationId]: [...page.data].reverse(),
+      },
+      historyLoadedByConversation: {
+        ...state.historyLoadedByConversation,
+        [conversationId]: true,
       },
       nextCursorByConversation: {
         ...state.nextCursorByConversation,
@@ -190,6 +233,7 @@ export const useChatStore = create<ChatState>((set, get) => ({
         c.id === conversationId ? { ...c, last_message_at: message.created_at } : c,
       ),
     }));
+    return message;
   },
 
   editMessage: async (accessToken, conversationId, messageId, body) => {
@@ -211,6 +255,28 @@ export const useChatStore = create<ChatState>((set, get) => ({
         ...state.messagesByConversation,
         [conversationId]: (state.messagesByConversation[conversationId] ?? []).map((m) =>
           m.id === messageId ? { ...m, body: null, is_deleted: true } : m,
+        ),
+      },
+    }));
+  },
+
+  addReaction: async (accessToken, conversationId, messageId, emoji) => {
+    const result = await api.addReaction(accessToken, messageId, emoji);
+    applyReactionUpdate(set, conversationId, messageId, emoji, result.count, true);
+  },
+
+  removeReaction: async (accessToken, conversationId, messageId, emoji) => {
+    const result = await api.removeReaction(accessToken, messageId, emoji);
+    applyReactionUpdate(set, conversationId, messageId, emoji, result.count, false);
+  },
+
+  uploadAttachment: async (accessToken, conversationId, messageId, file) => {
+    const attachment = await api.uploadAttachment(accessToken, messageId, file);
+    set((state) => ({
+      messagesByConversation: {
+        ...state.messagesByConversation,
+        [conversationId]: (state.messagesByConversation[conversationId] ?? []).map((m) =>
+          m.id === messageId ? { ...m, attachments: [...m.attachments, attachment] } : m,
         ),
       },
     }));
@@ -322,6 +388,8 @@ function handleIncomingEnvelope(
         body: payload.body,
         is_edited: payload.is_edited,
         is_deleted: false,
+        reactions: [],
+        attachments: [],
         created_at: payload.created_at,
       };
       let isNewConversation = false;
@@ -457,6 +525,35 @@ function handleIncomingEnvelope(
       }));
       break;
     }
+    case "message.reaction_added":
+    case "message.reaction_removed": {
+      const conversationId = envelope.conversation_id;
+      if (!conversationId) return;
+      const payload = envelope.payload as ReactionChangedPayload;
+      // This broadcast is always about *someone else's* reaction (the actor
+      // is excluded from recipients, same convention as message.created), so
+      // it never changes whether the viewer themselves has reacted — only
+      // the total count. Recomputing `me` from the payload here would wipe
+      // out the viewer's own reaction the moment anyone else reacted too.
+      applyRemoteReactionCountUpdate(set, conversationId, payload.message_id, payload.emoji, payload.count);
+      break;
+    }
+    case "message.attachment_added": {
+      const conversationId = envelope.conversation_id;
+      if (!conversationId) return;
+      const payload = envelope.payload as AttachmentAddedPayload;
+      set((state) => ({
+        messagesByConversation: {
+          ...state.messagesByConversation,
+          [conversationId]: (state.messagesByConversation[conversationId] ?? []).map((m) =>
+            m.id === payload.message_id && !m.attachments.some((a) => a.id === payload.attachment.id)
+              ? { ...m, attachments: [...m.attachments, payload.attachment] }
+              : m,
+          ),
+        },
+      }));
+      break;
+    }
     case "message.typing": {
       const conversationId = envelope.conversation_id;
       if (!conversationId) return;
@@ -476,4 +573,47 @@ function handleIncomingEnvelope(
     default:
       break;
   }
+}
+
+function applyReactionUpdate(
+  set: (fn: (state: ChatState) => Partial<ChatState>) => void,
+  conversationId: string,
+  messageId: string,
+  emoji: string,
+  count: number,
+  me: boolean,
+): void {
+  set((state) => ({
+    messagesByConversation: {
+      ...state.messagesByConversation,
+      [conversationId]: (state.messagesByConversation[conversationId] ?? []).map((m) => {
+        if (m.id !== messageId) return m;
+        const others = m.reactions.filter((r) => r.emoji !== emoji);
+        return { ...m, reactions: count > 0 ? [...others, { emoji, count, me }] : others };
+      }),
+    },
+  }));
+}
+
+// Same as `applyReactionUpdate` but preserves whatever `me` the viewer
+// already had locally for this emoji, instead of overwriting it — see the
+// call site in `handleIncomingEnvelope` for why.
+function applyRemoteReactionCountUpdate(
+  set: (fn: (state: ChatState) => Partial<ChatState>) => void,
+  conversationId: string,
+  messageId: string,
+  emoji: string,
+  count: number,
+): void {
+  set((state) => ({
+    messagesByConversation: {
+      ...state.messagesByConversation,
+      [conversationId]: (state.messagesByConversation[conversationId] ?? []).map((m) => {
+        if (m.id !== messageId) return m;
+        const me = m.reactions.find((r) => r.emoji === emoji)?.me ?? false;
+        const others = m.reactions.filter((r) => r.emoji !== emoji);
+        return { ...m, reactions: count > 0 ? [...others, { emoji, count, me }] : others };
+      }),
+    },
+  }));
 }

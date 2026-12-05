@@ -7,6 +7,10 @@ dist
 .DS_Store
 Thumbs.db
 
+# Local message-attachment storage (ATTACHMENTS_DIR default) - uploaded file
+# bytes, never source
+/data
+
 # Tauri build output
 apps/desktop/src-tauri/target
 apps/desktop/src-tauri/gen

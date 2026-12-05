@@ -3,7 +3,55 @@
 //! at a database with migrations applied.
 
 use namphar_vc_database::repositories::{ServerRepository, UserRepository};
+use namphar_vc_messaging::AttachmentStorage;
 use sqlx::PgPool;
+
+/// In-memory [`AttachmentStorage`] test double — same DI rationale as
+/// `namphar_vc_voice::tests`' `FakeSfu`, so these tests never touch the real
+/// filesystem.
+struct FakeAttachmentStorage {
+    files: std::sync::Mutex<std::collections::HashMap<String, Vec<u8>>>,
+}
+
+impl FakeAttachmentStorage {
+    fn new() -> Self {
+        Self {
+            files: std::sync::Mutex::new(std::collections::HashMap::new()),
+        }
+    }
+}
+
+#[async_trait::async_trait]
+impl AttachmentStorage for FakeAttachmentStorage {
+    async fn save(&self, bytes: &[u8], extension: &str) -> std::io::Result<String> {
+        let path = format!("{}.{extension}", namphar_vc_common::new_id());
+        self.files
+            .lock()
+            .unwrap()
+            .insert(path.clone(), bytes.to_vec());
+        Ok(path)
+    }
+
+    async fn read(&self, storage_path: &str) -> std::io::Result<Vec<u8>> {
+        self.files
+            .lock()
+            .unwrap()
+            .get(storage_path)
+            .cloned()
+            .ok_or_else(|| std::io::Error::new(std::io::ErrorKind::NotFound, "not found"))
+    }
+}
+
+/// A minimal valid PNG signature — enough for `infer` to sniff `image/png`.
+const PNG_BYTES: &[u8] = &[
+    0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0, 0, 0, 0, 0, 0, 0, 0,
+];
+/// A minimal ZIP signature — sniffs to `application/zip`, which is not on
+/// `ALLOWED_ATTACHMENT_MIME_TYPES`.
+const ZIP_BYTES: &[u8] = &[0x50, 0x4B, 0x03, 0x04, 0, 0, 0, 0, 0, 0, 0, 0];
+/// Plain ASCII text — `infer` has no magic number for this and returns
+/// `None`, so this exercises the `looks_like_plain_text` fallback.
+const TEXT_BYTES: &[u8] = b"hello from a plain text attachment";
 
 async fn pool() -> PgPool {
     let url = std::env::var("DATABASE_URL")
@@ -505,4 +553,513 @@ async fn a_tombstoned_message_still_appears_in_history_with_no_body() {
         .expect("tombstoned message still present");
     assert!(tombstone.is_deleted);
     assert!(tombstone.body.is_none());
+}
+
+#[tokio::test]
+async fn reacting_twice_with_the_same_emoji_is_idempotent() {
+    let pool = pool().await;
+    let alice = create_test_user(&pool, "alice_react").await;
+    let bob = create_test_user(&pool, "bob_react").await;
+
+    let (conversation, _) =
+        namphar_vc_messaging::create_direct_conversation(&pool, alice.id, bob.id)
+            .await
+            .expect("create conversation");
+    let (message, _) = namphar_vc_messaging::send_message(&pool, conversation.id, alice.id, "hi")
+        .await
+        .expect("send message");
+
+    let (first, recipients) = namphar_vc_messaging::add_reaction(&pool, message.id, bob.id, "👍")
+        .await
+        .expect("bob reacts");
+    assert_eq!(first.count, 1);
+    assert_eq!(recipients, vec![alice.id]);
+
+    let (second, _) = namphar_vc_messaging::add_reaction(&pool, message.id, bob.id, "👍")
+        .await
+        .expect("bob reacts again with the same emoji");
+    assert_eq!(second.count, 1, "reacting twice must not double-count");
+
+    let page = namphar_vc_messaging::list_messages(&pool, conversation.id, alice.id, None, None)
+        .await
+        .expect("list history");
+    let dto = page.items.iter().find(|m| m.id == message.id).unwrap();
+    assert_eq!(dto.reactions.len(), 1);
+    assert_eq!(dto.reactions[0].emoji, "👍");
+    assert_eq!(dto.reactions[0].count, 1);
+    assert!(!dto.reactions[0].me, "alice herself did not react");
+
+    let page_for_bob =
+        namphar_vc_messaging::list_messages(&pool, conversation.id, bob.id, None, None)
+            .await
+            .expect("list history as bob");
+    let dto_for_bob = page_for_bob
+        .items
+        .iter()
+        .find(|m| m.id == message.id)
+        .unwrap();
+    assert!(dto_for_bob.reactions[0].me, "bob is the one who reacted");
+}
+
+#[tokio::test]
+async fn removing_a_reaction_decrements_the_count_and_can_be_repeated_harmlessly() {
+    let pool = pool().await;
+    let alice = create_test_user(&pool, "alice_unreact").await;
+    let bob = create_test_user(&pool, "bob_unreact").await;
+
+    let (conversation, _) =
+        namphar_vc_messaging::create_direct_conversation(&pool, alice.id, bob.id)
+            .await
+            .expect("create conversation");
+    let (message, _) = namphar_vc_messaging::send_message(&pool, conversation.id, alice.id, "hi")
+        .await
+        .expect("send message");
+
+    namphar_vc_messaging::add_reaction(&pool, message.id, bob.id, "🎉")
+        .await
+        .expect("bob reacts");
+
+    let (removed, _) = namphar_vc_messaging::remove_reaction(&pool, message.id, bob.id, "🎉")
+        .await
+        .expect("bob removes his reaction");
+    assert_eq!(removed.count, 0);
+
+    let page = namphar_vc_messaging::list_messages(&pool, conversation.id, alice.id, None, None)
+        .await
+        .expect("list history");
+    let dto = page.items.iter().find(|m| m.id == message.id).unwrap();
+    assert!(
+        dto.reactions.is_empty(),
+        "a 0-count emoji must not appear at all"
+    );
+
+    // removing again (already gone) is a harmless no-op, not an error
+    let (removed_again, _) = namphar_vc_messaging::remove_reaction(&pool, message.id, bob.id, "🎉")
+        .await
+        .expect("removing an already-removed reaction is not an error");
+    assert_eq!(removed_again.count, 0);
+}
+
+#[tokio::test]
+async fn a_non_member_cannot_react_to_a_message() {
+    let pool = pool().await;
+    let alice = create_test_user(&pool, "alice_react_priv").await;
+    let bob = create_test_user(&pool, "bob_react_priv").await;
+    let carol = create_test_user(&pool, "carol_react_priv").await;
+
+    let (conversation, _) =
+        namphar_vc_messaging::create_direct_conversation(&pool, alice.id, bob.id)
+            .await
+            .expect("create conversation");
+    let (message, _) = namphar_vc_messaging::send_message(&pool, conversation.id, alice.id, "hi")
+        .await
+        .expect("send message");
+
+    let result = namphar_vc_messaging::add_reaction(&pool, message.id, carol.id, "👍").await;
+    assert!(result.is_err());
+}
+
+#[tokio::test]
+async fn reacting_to_a_deleted_message_fails_and_existing_reactions_stop_showing() {
+    let pool = pool().await;
+    let alice = create_test_user(&pool, "alice_react_deleted").await;
+    let bob = create_test_user(&pool, "bob_react_deleted").await;
+
+    let (conversation, _) =
+        namphar_vc_messaging::create_direct_conversation(&pool, alice.id, bob.id)
+            .await
+            .expect("create conversation");
+    let (message, _) = namphar_vc_messaging::send_message(&pool, conversation.id, alice.id, "hi")
+        .await
+        .expect("send message");
+
+    namphar_vc_messaging::add_reaction(&pool, message.id, bob.id, "👍")
+        .await
+        .expect("bob reacts before deletion");
+
+    namphar_vc_messaging::delete_message(&pool, message.id, alice.id)
+        .await
+        .expect("alice deletes her message");
+
+    let react_after_delete =
+        namphar_vc_messaging::add_reaction(&pool, message.id, bob.id, "🎉").await;
+    assert!(react_after_delete.is_err());
+
+    let page = namphar_vc_messaging::list_messages(&pool, conversation.id, alice.id, None, None)
+        .await
+        .expect("list history");
+    let tombstone = page.items.iter().find(|m| m.id == message.id).unwrap();
+    assert!(tombstone.is_deleted);
+    assert!(
+        tombstone.reactions.is_empty(),
+        "a tombstone must not surface pre-existing reactions"
+    );
+}
+
+#[tokio::test]
+async fn search_finds_matching_messages_ranked_with_newest_first_tiebreak() {
+    let pool = pool().await;
+    let alice = create_test_user(&pool, "alice_search").await;
+    let bob = create_test_user(&pool, "bob_search").await;
+
+    let (conversation, _) =
+        namphar_vc_messaging::create_direct_conversation(&pool, alice.id, bob.id)
+            .await
+            .expect("create conversation");
+
+    namphar_vc_messaging::send_message(&pool, conversation.id, alice.id, "let's ship the release")
+        .await
+        .expect("send first");
+    let (second, _) = namphar_vc_messaging::send_message(
+        &pool,
+        conversation.id,
+        bob.id,
+        "release notes are ready",
+    )
+    .await
+    .expect("send second");
+    namphar_vc_messaging::send_message(&pool, conversation.id, alice.id, "totally unrelated")
+        .await
+        .expect("send third");
+
+    let results = namphar_vc_messaging::search_messages(&pool, alice.id, "release", None)
+        .await
+        .expect("search");
+    assert_eq!(results.len(), 2);
+    assert!(results.iter().any(|m| m.id == second.id));
+    assert!(
+        results
+            .iter()
+            .all(|m| m.body.as_deref().unwrap().contains("release"))
+    );
+}
+
+#[tokio::test]
+async fn search_never_returns_messages_from_a_conversation_the_caller_is_not_a_member_of() {
+    let pool = pool().await;
+    let alice = create_test_user(&pool, "alice_search_priv").await;
+    let bob = create_test_user(&pool, "bob_search_priv").await;
+    let carol = create_test_user(&pool, "carol_search_priv").await;
+
+    let (ab, _) = namphar_vc_messaging::create_direct_conversation(&pool, alice.id, bob.id)
+        .await
+        .expect("create alice/bob conversation");
+    let (bc, _) = namphar_vc_messaging::create_direct_conversation(&pool, bob.id, carol.id)
+        .await
+        .expect("create bob/carol conversation");
+
+    namphar_vc_messaging::send_message(&pool, ab.id, alice.id, "shared secret alpha")
+        .await
+        .expect("send in alice/bob");
+    namphar_vc_messaging::send_message(&pool, bc.id, carol.id, "shared secret beta")
+        .await
+        .expect("send in bob/carol");
+
+    let alice_results =
+        namphar_vc_messaging::search_messages(&pool, alice.id, "shared secret", None)
+            .await
+            .expect("search as alice");
+    assert_eq!(alice_results.len(), 1);
+    assert!(alice_results[0].body.as_deref().unwrap().contains("alpha"));
+
+    let bob_results = namphar_vc_messaging::search_messages(&pool, bob.id, "shared secret", None)
+        .await
+        .expect("search as bob, a member of both conversations");
+    assert_eq!(bob_results.len(), 2);
+}
+
+#[tokio::test]
+async fn search_does_not_match_a_deleted_messages_cleared_content() {
+    let pool = pool().await;
+    let alice = create_test_user(&pool, "alice_search_del").await;
+    let bob = create_test_user(&pool, "bob_search_del").await;
+
+    let (conversation, _) =
+        namphar_vc_messaging::create_direct_conversation(&pool, alice.id, bob.id)
+            .await
+            .expect("create conversation");
+    let (message, _) =
+        namphar_vc_messaging::send_message(&pool, conversation.id, alice.id, "findable keyword")
+            .await
+            .expect("send message");
+
+    namphar_vc_messaging::delete_message(&pool, message.id, alice.id)
+        .await
+        .expect("alice deletes her message");
+
+    let results = namphar_vc_messaging::search_messages(&pool, alice.id, "findable", None)
+        .await
+        .expect("search");
+    assert!(
+        results.is_empty(),
+        "a tombstone's cleared content must never match a search"
+    );
+}
+
+#[tokio::test]
+async fn an_empty_or_whitespace_only_query_returns_no_results() {
+    let pool = pool().await;
+    let alice = create_test_user(&pool, "alice_search_empty").await;
+    let bob = create_test_user(&pool, "bob_search_empty").await;
+
+    let (conversation, _) =
+        namphar_vc_messaging::create_direct_conversation(&pool, alice.id, bob.id)
+            .await
+            .expect("create conversation");
+    namphar_vc_messaging::send_message(&pool, conversation.id, alice.id, "anything at all")
+        .await
+        .expect("send message");
+
+    let results = namphar_vc_messaging::search_messages(&pool, alice.id, "   ", None)
+        .await
+        .expect("search with blank query");
+    assert!(results.is_empty());
+}
+
+#[tokio::test]
+async fn uploading_an_attachment_appears_in_history() {
+    let pool = pool().await;
+    let storage = FakeAttachmentStorage::new();
+    let alice = create_test_user(&pool, "alice_attach").await;
+    let bob = create_test_user(&pool, "bob_attach").await;
+
+    let (conversation, _) =
+        namphar_vc_messaging::create_direct_conversation(&pool, alice.id, bob.id)
+            .await
+            .expect("create conversation");
+    let (message, _) = namphar_vc_messaging::send_message(&pool, conversation.id, alice.id, "hi")
+        .await
+        .expect("send message");
+
+    let (outcome, recipients) = namphar_vc_messaging::add_attachment(
+        &pool, &storage, message.id, alice.id, "pic.png", PNG_BYTES,
+    )
+    .await
+    .expect("alice attaches a png");
+    assert_eq!(recipients, vec![bob.id]);
+    assert_eq!(outcome.attachment.content_type, "image/png");
+    assert_eq!(outcome.attachment.size_bytes, PNG_BYTES.len() as i64);
+
+    let page = namphar_vc_messaging::list_messages(&pool, conversation.id, bob.id, None, None)
+        .await
+        .expect("list history as bob");
+    let dto = page.items.iter().find(|m| m.id == message.id).unwrap();
+    assert_eq!(dto.attachments.len(), 1);
+    assert_eq!(dto.attachments[0].id, outcome.attachment.id);
+    assert_eq!(dto.attachments[0].file_name, "pic.png");
+}
+
+#[tokio::test]
+async fn uploading_a_plain_text_attachment_is_sniffed_via_the_fallback_heuristic() {
+    let pool = pool().await;
+    let storage = FakeAttachmentStorage::new();
+    let alice = create_test_user(&pool, "alice_attach_txt").await;
+    let bob = create_test_user(&pool, "bob_attach_txt").await;
+
+    let (conversation, _) =
+        namphar_vc_messaging::create_direct_conversation(&pool, alice.id, bob.id)
+            .await
+            .expect("create conversation");
+    let (message, _) = namphar_vc_messaging::send_message(&pool, conversation.id, alice.id, "hi")
+        .await
+        .expect("send message");
+
+    let (outcome, _) = namphar_vc_messaging::add_attachment(
+        &pool,
+        &storage,
+        message.id,
+        alice.id,
+        "notes.txt",
+        TEXT_BYTES,
+    )
+    .await
+    .expect("alice attaches a text file");
+    assert_eq!(outcome.attachment.content_type, "text/plain");
+}
+
+#[tokio::test]
+async fn an_oversized_attachment_is_rejected() {
+    let pool = pool().await;
+    let storage = FakeAttachmentStorage::new();
+    let alice = create_test_user(&pool, "alice_attach_big").await;
+    let bob = create_test_user(&pool, "bob_attach_big").await;
+
+    let (conversation, _) =
+        namphar_vc_messaging::create_direct_conversation(&pool, alice.id, bob.id)
+            .await
+            .expect("create conversation");
+    let (message, _) = namphar_vc_messaging::send_message(&pool, conversation.id, alice.id, "hi")
+        .await
+        .expect("send message");
+
+    let oversized = vec![0u8; namphar_vc_messaging::MAX_ATTACHMENT_SIZE_BYTES + 1];
+    let result = namphar_vc_messaging::add_attachment(
+        &pool, &storage, message.id, alice.id, "huge.bin", &oversized,
+    )
+    .await;
+    assert!(matches!(
+        result,
+        Err(namphar_vc_core::AppError::PayloadTooLarge(_))
+    ));
+}
+
+#[tokio::test]
+async fn a_disallowed_attachment_mime_type_is_rejected() {
+    let pool = pool().await;
+    let storage = FakeAttachmentStorage::new();
+    let alice = create_test_user(&pool, "alice_attach_bad").await;
+    let bob = create_test_user(&pool, "bob_attach_bad").await;
+
+    let (conversation, _) =
+        namphar_vc_messaging::create_direct_conversation(&pool, alice.id, bob.id)
+            .await
+            .expect("create conversation");
+    let (message, _) = namphar_vc_messaging::send_message(&pool, conversation.id, alice.id, "hi")
+        .await
+        .expect("send message");
+
+    let result = namphar_vc_messaging::add_attachment(
+        &pool,
+        &storage,
+        message.id,
+        alice.id,
+        "archive.zip",
+        ZIP_BYTES,
+    )
+    .await;
+    assert!(matches!(
+        result,
+        Err(namphar_vc_core::AppError::Validation(_))
+    ));
+}
+
+#[tokio::test]
+async fn a_non_author_cannot_attach_to_someone_elses_message() {
+    let pool = pool().await;
+    let storage = FakeAttachmentStorage::new();
+    let alice = create_test_user(&pool, "alice_attach_auth").await;
+    let bob = create_test_user(&pool, "bob_attach_auth").await;
+
+    let (conversation, _) =
+        namphar_vc_messaging::create_direct_conversation(&pool, alice.id, bob.id)
+            .await
+            .expect("create conversation");
+    let (message, _) = namphar_vc_messaging::send_message(&pool, conversation.id, alice.id, "hi")
+        .await
+        .expect("send message");
+
+    let result = namphar_vc_messaging::add_attachment(
+        &pool, &storage, message.id, bob.id, "pic.png", PNG_BYTES,
+    )
+    .await;
+    assert!(matches!(result, Err(namphar_vc_core::AppError::Forbidden)));
+}
+
+#[tokio::test]
+async fn a_non_member_cannot_attach_or_download() {
+    let pool = pool().await;
+    let storage = FakeAttachmentStorage::new();
+    let alice = create_test_user(&pool, "alice_attach_priv").await;
+    let bob = create_test_user(&pool, "bob_attach_priv").await;
+    let carol = create_test_user(&pool, "carol_attach_priv").await;
+
+    let (conversation, _) =
+        namphar_vc_messaging::create_direct_conversation(&pool, alice.id, bob.id)
+            .await
+            .expect("create conversation");
+    let (message, _) = namphar_vc_messaging::send_message(&pool, conversation.id, alice.id, "hi")
+        .await
+        .expect("send message");
+
+    let upload_result = namphar_vc_messaging::add_attachment(
+        &pool, &storage, message.id, carol.id, "pic.png", PNG_BYTES,
+    )
+    .await;
+    assert!(matches!(
+        upload_result,
+        Err(namphar_vc_core::AppError::Forbidden)
+    ));
+
+    let (outcome, _) = namphar_vc_messaging::add_attachment(
+        &pool, &storage, message.id, alice.id, "pic.png", PNG_BYTES,
+    )
+    .await
+    .expect("alice attaches a png");
+
+    let download_result =
+        namphar_vc_messaging::get_attachment_for_download(&pool, outcome.attachment.id, carol.id)
+            .await;
+    assert!(matches!(
+        download_result,
+        Err(namphar_vc_core::AppError::Forbidden)
+    ));
+}
+
+#[tokio::test]
+async fn the_per_message_attachment_cap_is_enforced() {
+    let pool = pool().await;
+    let storage = FakeAttachmentStorage::new();
+    let alice = create_test_user(&pool, "alice_attach_cap").await;
+    let bob = create_test_user(&pool, "bob_attach_cap").await;
+
+    let (conversation, _) =
+        namphar_vc_messaging::create_direct_conversation(&pool, alice.id, bob.id)
+            .await
+            .expect("create conversation");
+    let (message, _) = namphar_vc_messaging::send_message(&pool, conversation.id, alice.id, "hi")
+        .await
+        .expect("send message");
+
+    for _ in 0..namphar_vc_messaging::MAX_ATTACHMENTS_PER_MESSAGE {
+        namphar_vc_messaging::add_attachment(
+            &pool, &storage, message.id, alice.id, "pic.png", PNG_BYTES,
+        )
+        .await
+        .expect("attach up to the cap");
+    }
+
+    let result = namphar_vc_messaging::add_attachment(
+        &pool, &storage, message.id, alice.id, "pic.png", PNG_BYTES,
+    )
+    .await;
+    assert!(matches!(
+        result,
+        Err(namphar_vc_core::AppError::Validation(_))
+    ));
+}
+
+#[tokio::test]
+async fn a_tombstoned_messages_attachments_are_hidden_from_the_dto() {
+    let pool = pool().await;
+    let storage = FakeAttachmentStorage::new();
+    let alice = create_test_user(&pool, "alice_attach_deleted").await;
+    let bob = create_test_user(&pool, "bob_attach_deleted").await;
+
+    let (conversation, _) =
+        namphar_vc_messaging::create_direct_conversation(&pool, alice.id, bob.id)
+            .await
+            .expect("create conversation");
+    let (message, _) = namphar_vc_messaging::send_message(&pool, conversation.id, alice.id, "hi")
+        .await
+        .expect("send message");
+
+    namphar_vc_messaging::add_attachment(
+        &pool, &storage, message.id, alice.id, "pic.png", PNG_BYTES,
+    )
+    .await
+    .expect("alice attaches a png before deletion");
+
+    namphar_vc_messaging::delete_message(&pool, message.id, alice.id)
+        .await
+        .expect("alice deletes her message");
+
+    let page = namphar_vc_messaging::list_messages(&pool, conversation.id, alice.id, None, None)
+        .await
+        .expect("list history");
+    let tombstone = page.items.iter().find(|m| m.id == message.id).unwrap();
+    assert!(tombstone.is_deleted);
+    assert!(
+        tombstone.attachments.is_empty(),
+        "a tombstone must not surface pre-existing attachments"
+    );
 }

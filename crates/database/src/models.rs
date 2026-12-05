@@ -156,3 +156,30 @@ pub struct Message {
     pub deleted_at: Option<OffsetDateTime>,
     pub created_at: OffsetDateTime,
 }
+
+/// A `message_attachments` row — `docs/database/erd.md` §2. `storage_path`
+/// is a server-generated opaque filename (never derived from
+/// client-supplied `file_name`), per the no-path-traversal requirement in
+/// `docs/security/security-model.md` §8.
+#[derive(Debug, Clone, sqlx::FromRow)]
+pub struct MessageAttachment {
+    pub id: Id,
+    pub message_id: Id,
+    pub file_name: String,
+    pub content_type: String,
+    pub size_bytes: i64,
+    pub storage_path: String,
+    pub created_at: OffsetDateTime,
+}
+
+/// One emoji's aggregated reaction count on a message, plus whether a
+/// specific viewer (the query's caller) is among the reactors — exactly
+/// what `MessageDto.reactions` needs, batched across a page of messages in
+/// one query rather than N+1 (`MessageRepository::reactions_for_messages`).
+#[derive(Debug, Clone, sqlx::FromRow)]
+pub struct MessageReactionSummary {
+    pub message_id: Id,
+    pub emoji: String,
+    pub count: i64,
+    pub me: bool,
+}

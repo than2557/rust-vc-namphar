@@ -1,11 +1,13 @@
 import type { ApiErrorBody, AuthResponse, LoginRequest, RegisterRequest, UserDto } from "../types/auth";
 import type {
+  AttachmentDto,
   ConversationDto,
   ConversationMembershipDto,
   DataResponse,
   MessageDto,
   PagedResponse,
   PublicUserDto,
+  ReactionCountDto,
 } from "../types/messaging";
 import type {
   CallDto,
@@ -30,15 +32,7 @@ export class ApiError extends Error {
   }
 }
 
-async function request<T>(path: string, init?: RequestInit): Promise<T> {
-  const response = await fetch(`${getApiBaseUrl()}${path}`, {
-    ...init,
-    headers: {
-      "Content-Type": "application/json",
-      ...init?.headers,
-    },
-  });
-
+async function parseResponse<T>(response: Response): Promise<T> {
   if (!response.ok) {
     let body: ApiErrorBody | null = null;
     try {
@@ -58,6 +52,33 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   }
   const text = await response.text();
   return (text ? JSON.parse(text) : undefined) as T;
+}
+
+async function request<T>(path: string, init?: RequestInit): Promise<T> {
+  const response = await fetch(`${getApiBaseUrl()}${path}`, {
+    ...init,
+    headers: {
+      "Content-Type": "application/json",
+      ...init?.headers,
+    },
+  });
+  return parseResponse<T>(response);
+}
+
+/// Like `request`, but for a `FormData` body (file upload) — the browser
+/// must set its own `Content-Type: multipart/form-data; boundary=...`, so
+/// unlike `request` this never forces a `Content-Type` header.
+async function requestMultipart<T>(
+  path: string,
+  accessToken: string,
+  formData: FormData,
+): Promise<T> {
+  const response = await fetch(`${getApiBaseUrl()}${path}`, {
+    method: "POST",
+    headers: { Authorization: `Bearer ${accessToken}` },
+    body: formData,
+  });
+  return parseResponse<T>(response);
 }
 
 export function register(body: RegisterRequest): Promise<UserDto> {
@@ -189,6 +210,18 @@ export function listMessages(
   );
 }
 
+export function searchMessages(
+  accessToken: string,
+  query: string,
+  limit?: number,
+): Promise<DataResponse<MessageDto>> {
+  const params = new URLSearchParams({ q: query });
+  if (limit) params.set("limit", String(limit));
+  return request<DataResponse<MessageDto>>(`/messages/search?${params.toString()}`, {
+    headers: { Authorization: `Bearer ${accessToken}` },
+  });
+}
+
 export function sendMessage(
   accessToken: string,
   conversationId: string,
@@ -218,6 +251,67 @@ export function deleteMessage(accessToken: string, messageId: string): Promise<v
     method: "DELETE",
     headers: { Authorization: `Bearer ${accessToken}` },
   });
+}
+
+export function addReaction(
+  accessToken: string,
+  messageId: string,
+  emoji: string,
+): Promise<ReactionCountDto> {
+  return request<ReactionCountDto>(`/messages/${messageId}/reactions`, {
+    method: "POST",
+    headers: { Authorization: `Bearer ${accessToken}` },
+    body: JSON.stringify({ emoji }),
+  });
+}
+
+export function removeReaction(
+  accessToken: string,
+  messageId: string,
+  emoji: string,
+): Promise<ReactionCountDto> {
+  return request<ReactionCountDto>(
+    `/messages/${messageId}/reactions/${encodeURIComponent(emoji)}`,
+    {
+      method: "DELETE",
+      headers: { Authorization: `Bearer ${accessToken}` },
+    },
+  );
+}
+
+export function uploadAttachment(
+  accessToken: string,
+  messageId: string,
+  file: File,
+): Promise<AttachmentDto> {
+  const formData = new FormData();
+  formData.append("file", file, file.name);
+  return requestMultipart<AttachmentDto>(
+    `/messages/${messageId}/attachments`,
+    accessToken,
+    formData,
+  );
+}
+
+/// Attachment downloads require the usual `Authorization` header (the route
+/// has no query-param auth fallback), so a plain `<img src>`/`<a href>` can't
+/// address it directly — callers fetch the blob and point an element at the
+/// resulting object URL instead.
+export async function fetchAttachmentBlob(
+  accessToken: string,
+  attachmentId: string,
+): Promise<Blob> {
+  const response = await fetch(`${getApiBaseUrl()}/attachments/${attachmentId}`, {
+    headers: { Authorization: `Bearer ${accessToken}` },
+  });
+  if (!response.ok) {
+    throw new ApiError(
+      response.status,
+      "attachment_download_failed",
+      `Failed to download attachment (status ${response.status})`,
+    );
+  }
+  return response.blob();
 }
 
 export function placeCall(accessToken: string, calleeId: string): Promise<CallDto> {

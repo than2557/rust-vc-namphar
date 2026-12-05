@@ -1,14 +1,19 @@
+use std::sync::Arc;
+
 use axum::Json;
-use axum::extract::{Path, Query, State};
-use axum::http::StatusCode;
+use axum::extract::{Multipart, Path, Query, State};
+use axum::http::{StatusCode, header};
+use axum::response::IntoResponse;
 use namphar_vc_common::Id;
 use namphar_vc_core::{AppError, AppState};
+use namphar_vc_messaging::AttachmentStorage;
 use namphar_vc_protocol::rest::conversation::{
     AddConversationMemberRequest, ConversationDto, ConversationMembershipDto,
     CreateConversationRequest,
 };
 use namphar_vc_protocol::rest::message::{
-    CreateMessageRequest, EditMessageRequest, MessageDto, MessageHistoryQuery,
+    AddReactionRequest, AttachmentDto, CreateMessageRequest, EditMessageRequest, MessageDto,
+    MessageHistoryQuery, MessageSearchQuery, ReactionCountDto,
 };
 use namphar_vc_protocol::rest::{DataResponse, PagedResponse};
 use namphar_vc_protocol::ws::{Envelope, EventType};
@@ -165,6 +170,17 @@ pub async fn list_messages(
     }))
 }
 
+pub async fn search_messages(
+    State(state): State<AppState>,
+    user: AuthUser,
+    Query(query): Query<MessageSearchQuery>,
+) -> Result<Json<DataResponse<MessageDto>>, ApiError> {
+    let data =
+        namphar_vc_messaging::search_messages(&state.pool, user.user_id, &query.q, query.limit)
+            .await?;
+    Ok(Json(DataResponse { data }))
+}
+
 pub async fn send_message(
     State(state): State<AppState>,
     user: AuthUser,
@@ -231,4 +247,165 @@ pub async fn delete_message(
     state.connections.send_to_users(&recipients, envelope).await;
 
     Ok(StatusCode::NO_CONTENT)
+}
+
+pub async fn add_reaction(
+    State(state): State<AppState>,
+    user: AuthUser,
+    Path(message_id): Path<Id>,
+    Json(body): Json<AddReactionRequest>,
+) -> Result<(StatusCode, Json<ReactionCountDto>), ApiError> {
+    let (outcome, recipients) =
+        namphar_vc_messaging::add_reaction(&state.pool, message_id, user.user_id, &body.emoji)
+            .await?;
+
+    let envelope = Envelope::new(
+        EventType::MessageReactionAdded,
+        Some(user.user_id),
+        json!({
+            "message_id": outcome.message_id,
+            "emoji": outcome.emoji,
+            "count": outcome.count,
+            "user_id": user.user_id,
+        }),
+    )
+    .with_conversation(outcome.conversation_id);
+    state.connections.send_to_users(&recipients, envelope).await;
+
+    Ok((
+        StatusCode::CREATED,
+        Json(ReactionCountDto {
+            message_id: outcome.message_id,
+            emoji: outcome.emoji,
+            count: outcome.count,
+        }),
+    ))
+}
+
+pub async fn remove_reaction(
+    State(state): State<AppState>,
+    user: AuthUser,
+    Path((message_id, emoji)): Path<(Id, String)>,
+) -> Result<Json<ReactionCountDto>, ApiError> {
+    let (outcome, recipients) =
+        namphar_vc_messaging::remove_reaction(&state.pool, message_id, user.user_id, &emoji)
+            .await?;
+
+    let envelope = Envelope::new(
+        EventType::MessageReactionRemoved,
+        Some(user.user_id),
+        json!({
+            "message_id": outcome.message_id,
+            "emoji": outcome.emoji,
+            "count": outcome.count,
+            "user_id": user.user_id,
+        }),
+    )
+    .with_conversation(outcome.conversation_id);
+    state.connections.send_to_users(&recipients, envelope).await;
+
+    Ok(Json(ReactionCountDto {
+        message_id: outcome.message_id,
+        emoji: outcome.emoji,
+        count: outcome.count,
+    }))
+}
+
+/// Multipart upload: a single `file` field. Per-route body size limit is
+/// applied via `DefaultBodyLimit::max(MAX_ATTACHMENT_SIZE_BYTES)` in
+/// `routes::build_router`, so an oversized body is rejected before this
+/// handler even runs; the explicit size check in
+/// `namphar_vc_messaging::add_attachment` is defense in depth.
+pub async fn add_attachment(
+    State(state): State<AppState>,
+    State(storage): State<Arc<dyn AttachmentStorage>>,
+    user: AuthUser,
+    Path(message_id): Path<Id>,
+    mut multipart: Multipart,
+) -> Result<(StatusCode, Json<AttachmentDto>), ApiError> {
+    let mut file_name: Option<String> = None;
+    let mut bytes: Option<Vec<u8>> = None;
+
+    while let Some(field) = multipart
+        .next_field()
+        .await
+        .map_err(|_| ApiError(AppError::Validation("invalid multipart body".into())))?
+    {
+        if field.name() == Some("file") {
+            file_name = field.file_name().map(str::to_string);
+            bytes = Some(
+                field
+                    .bytes()
+                    .await
+                    .map_err(|_| ApiError(AppError::Validation("invalid multipart body".into())))?
+                    .to_vec(),
+            );
+        }
+    }
+
+    let bytes =
+        bytes.ok_or_else(|| ApiError(AppError::Validation("missing \"file\" field".into())))?;
+    let file_name = file_name.unwrap_or_else(|| "file".to_string());
+
+    let (outcome, recipients) = namphar_vc_messaging::add_attachment(
+        &state.pool,
+        storage.as_ref(),
+        message_id,
+        user.user_id,
+        &file_name,
+        &bytes,
+    )
+    .await?;
+
+    let envelope = Envelope::new(
+        EventType::MessageAttachmentAdded,
+        Some(user.user_id),
+        json!({
+            "message_id": outcome.message_id,
+            "attachment": outcome.attachment,
+        }),
+    )
+    .with_conversation(outcome.conversation_id);
+    state.connections.send_to_users(&recipients, envelope).await;
+
+    Ok((StatusCode::CREATED, Json(outcome.attachment)))
+}
+
+pub async fn download_attachment(
+    State(state): State<AppState>,
+    State(storage): State<Arc<dyn AttachmentStorage>>,
+    user: AuthUser,
+    Path(attachment_id): Path<Id>,
+) -> Result<impl IntoResponse, ApiError> {
+    let download =
+        namphar_vc_messaging::get_attachment_for_download(&state.pool, attachment_id, user.user_id)
+            .await?;
+
+    let bytes = storage
+        .read(&download.storage_path)
+        .await
+        .map_err(|err| ApiError(AppError::Internal(Box::new(err))))?;
+
+    // Inline only for the stricter allow-list, to prevent a browser from
+    // executing a non-media upload as script when it's opened directly —
+    // the "non-executable path/content-disposition posture" requirement in
+    // `docs/security/security-model.md` §8.
+    let disposition_kind = if namphar_vc_messaging::INLINE_SAFE_ATTACHMENT_MIME_TYPES
+        .contains(&download.content_type.as_str())
+    {
+        "inline"
+    } else {
+        "attachment"
+    };
+    let safe_file_name = download.file_name.replace('"', "'");
+
+    let headers = [
+        (header::CONTENT_TYPE, download.content_type),
+        (
+            header::CONTENT_DISPOSITION,
+            format!("{disposition_kind}; filename=\"{safe_file_name}\""),
+        ),
+    ];
+
+    Ok((headers, bytes))
 }

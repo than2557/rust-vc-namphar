@@ -3,10 +3,12 @@ import { CallOverlay } from "../call/CallOverlay";
 import { ChannelSidebar } from "../voice/ChannelSidebar";
 import { ServerRail, type RailView } from "../voice/ServerRail";
 import { VoiceStatusBar } from "../voice/VoiceStatusBar";
+import * as api from "../../services/api";
 import { useAuthStore } from "../../stores/authStore";
 import { useCallStore } from "../../stores/callStore";
 import { useChatStore } from "../../stores/chatStore";
 import { useServerStore } from "../../stores/serverStore";
+import type { MessageDto } from "../../types/messaging";
 import { MessageThread } from "./MessageThread";
 
 function formatConversationLabel(conversation: {
@@ -42,6 +44,9 @@ export function ChatScreen() {
   const sendMessage = useChatStore((s) => s.sendMessage);
   const editMessage = useChatStore((s) => s.editMessage);
   const deleteMessage = useChatStore((s) => s.deleteMessage);
+  const addReaction = useChatStore((s) => s.addReaction);
+  const removeReaction = useChatStore((s) => s.removeReaction);
+  const uploadAttachment = useChatStore((s) => s.uploadAttachment);
   const startDirectConversation = useChatStore(
     (s) => s.startDirectConversation,
   );
@@ -75,7 +80,14 @@ export function ChatScreen() {
   const [showMembers, setShowMembers] = useState(false);
   const [addMemberUsername, setAddMemberUsername] = useState("");
   const [memberError, setMemberError] = useState<string | null>(null);
+  const [attachError, setAttachError] = useState<string | null>(null);
   const typingTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const [showSearch, setShowSearch] = useState(false);
+  const [searchQuery, setSearchQuery] = useState("");
+  const [searchResults, setSearchResults] = useState<MessageDto[] | null>(null);
+  const [searchLoading, setSearchLoading] = useState(false);
+  const [searchError, setSearchError] = useState<string | null>(null);
 
   useEffect(() => {
     if (!accessToken) return;
@@ -134,6 +146,20 @@ export function ChatScreen() {
     await sendMessage(accessToken, activeConversationId, body);
   }
 
+  async function handleAttachFile(file: File) {
+    if (!accessToken || !activeConversationId) return;
+    setAttachError(null);
+    const body = draft.trim() || file.name;
+    setDraft("");
+    sendTyping(activeConversationId, false);
+    try {
+      const message = await sendMessage(accessToken, activeConversationId, body);
+      await uploadAttachment(accessToken, activeConversationId, message.id, file);
+    } catch (err) {
+      setAttachError(err instanceof Error ? err.message : "Could not attach file");
+    }
+  }
+
   function handleDraftChange(value: string) {
     setDraft(value);
     if (!activeConversationId) return;
@@ -187,6 +213,33 @@ export function ChatScreen() {
         err instanceof Error ? err.message : "Could not create group",
       );
     }
+  }
+
+  async function handleSearch(e: React.FormEvent) {
+    e.preventDefault();
+    if (!accessToken || !searchQuery.trim()) return;
+    setSearchLoading(true);
+    setSearchError(null);
+    try {
+      const response = await api.searchMessages(accessToken, searchQuery.trim());
+      setSearchResults(response.data);
+    } catch (err) {
+      setSearchError(err instanceof Error ? err.message : "Search failed");
+    } finally {
+      setSearchLoading(false);
+    }
+  }
+
+  function conversationLabelFor(conversationId: string): string {
+    const conversation = conversations.find((c) => c.id === conversationId);
+    return conversation ? formatConversationLabel(conversation) : "Conversation";
+  }
+
+  async function handleOpenSearchResult(message: MessageDto) {
+    setShowSearch(false);
+    setSearchResults(null);
+    setSearchQuery("");
+    await handleOpenConversation(message.conversation_id);
   }
 
   async function handleToggleMembers() {
@@ -253,6 +306,47 @@ export function ChatScreen() {
         ) : (
           <>
             <div className="flex flex-col gap-2 border-b border-neutral-800 px-4 py-3">
+              {showSearch ? (
+                <form onSubmit={(e) => void handleSearch(e)} className="flex flex-col gap-2">
+                  <input
+                    autoFocus
+                    value={searchQuery}
+                    onChange={(e) => setSearchQuery(e.target.value)}
+                    placeholder="Search messages…"
+                    className="rounded-md border border-neutral-700 bg-neutral-900 px-2 py-1 text-sm"
+                  />
+                  {searchError && <p className="text-xs text-red-400">{searchError}</p>}
+                  <div className="flex gap-2">
+                    <button
+                      type="submit"
+                      disabled={searchLoading || !searchQuery.trim()}
+                      className="flex-1 rounded-md bg-indigo-600 px-2 py-1 text-xs font-medium hover:bg-indigo-500 disabled:opacity-50"
+                    >
+                      {searchLoading ? "Searching…" : "Search"}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setShowSearch(false);
+                        setSearchResults(null);
+                        setSearchQuery("");
+                        setSearchError(null);
+                      }}
+                      className="rounded-md border border-neutral-700 px-2 py-1 text-xs hover:bg-neutral-900"
+                    >
+                      Cancel
+                    </button>
+                  </div>
+                </form>
+              ) : (
+                <button
+                  onClick={() => setShowSearch(true)}
+                  className="w-full rounded-md border border-neutral-700 px-2 py-1 text-xs hover:bg-neutral-900"
+                >
+                  🔍 Search messages
+                </button>
+              )}
+
               {showNewChat ? (
                 <form
                   onSubmit={(e) => void handleStartConversation(e)}
@@ -341,34 +435,66 @@ export function ChatScreen() {
             </div>
 
             <div className="flex-1 overflow-y-auto">
-              {error && (
-                <p className="px-4 py-2 text-xs text-red-400">{error}</p>
-              )}
-              {conversations.length === 0 && !error && (
-                <p className="px-4 py-3 text-xs text-neutral-500">
-                  No conversations yet.
-                </p>
-              )}
-              {conversations.map((conversation) => (
-                <button
-                  key={conversation.id}
-                  onClick={() => void handleOpenConversation(conversation.id)}
-                  className={`flex w-full items-center justify-between px-4 py-3 text-left text-sm hover:bg-neutral-900 ${
-                    conversation.id === activeConversationId
-                      ? "bg-neutral-900"
-                      : ""
-                  }`}
-                >
-                  <span className="truncate">
-                    {formatConversationLabel(conversation)}
-                  </span>
-                  {conversation.unread_count > 0 && (
-                    <span className="ml-2 rounded-full bg-indigo-600 px-1.5 py-0.5 text-[10px] font-semibold">
-                      {conversation.unread_count}
+              {searchResults !== null ? (
+                <>
+                  <div className="flex items-center justify-between px-4 py-2 text-xs text-neutral-500">
+                    <span>
+                      {searchResults.length} result{searchResults.length === 1 ? "" : "s"}
                     </span>
+                    <button onClick={() => setSearchResults(null)} className="underline">
+                      Back to conversations
+                    </button>
+                  </div>
+                  {searchResults.length === 0 && (
+                    <p className="px-4 py-3 text-xs text-neutral-500">No messages found.</p>
                   )}
-                </button>
-              ))}
+                  {searchResults.map((message) => (
+                    <button
+                      key={message.id}
+                      onClick={() => void handleOpenSearchResult(message)}
+                      className="flex w-full flex-col items-start gap-0.5 border-b border-neutral-900 px-4 py-2 text-left hover:bg-neutral-900"
+                    >
+                      <span className="text-xs font-medium text-neutral-400">
+                        {conversationLabelFor(message.conversation_id)}
+                      </span>
+                      <span className="w-full truncate text-sm text-neutral-100">
+                        {message.body}
+                      </span>
+                    </button>
+                  ))}
+                </>
+              ) : (
+                <>
+                  {error && (
+                    <p className="px-4 py-2 text-xs text-red-400">{error}</p>
+                  )}
+                  {conversations.length === 0 && !error && (
+                    <p className="px-4 py-3 text-xs text-neutral-500">
+                      No conversations yet.
+                    </p>
+                  )}
+                  {conversations.map((conversation) => (
+                    <button
+                      key={conversation.id}
+                      onClick={() => void handleOpenConversation(conversation.id)}
+                      className={`flex w-full items-center justify-between px-4 py-3 text-left text-sm hover:bg-neutral-900 ${
+                        conversation.id === activeConversationId
+                          ? "bg-neutral-900"
+                          : ""
+                      }`}
+                    >
+                      <span className="truncate">
+                        {formatConversationLabel(conversation)}
+                      </span>
+                      {conversation.unread_count > 0 && (
+                        <span className="ml-2 rounded-full bg-indigo-600 px-1.5 py-0.5 text-[10px] font-semibold">
+                          {conversation.unread_count}
+                        </span>
+                      )}
+                    </button>
+                  ))}
+                </>
+              )}
             </div>
           </>
         )}
@@ -471,6 +597,7 @@ export function ChatScreen() {
             <MessageThread
               messages={activeMessages}
               currentUserId={user?.id ?? ""}
+              accessToken={accessToken ?? ""}
               hasMore={Boolean(nextCursorByConversation[activeConversation.id])}
               isTyping={isTyping}
               onLoadOlder={() => {
@@ -485,11 +612,42 @@ export function ChatScreen() {
                 if (accessToken)
                   void deleteMessage(accessToken, activeConversation.id, messageId);
               }}
+              onAddReaction={(messageId, emoji) => {
+                if (accessToken)
+                  void addReaction(accessToken, activeConversation.id, messageId, emoji);
+              }}
+              onRemoveReaction={(messageId, emoji) => {
+                if (accessToken)
+                  void removeReaction(accessToken, activeConversation.id, messageId, emoji);
+              }}
             />
+            {attachError && (
+              <p className="border-t border-neutral-800 px-3 pt-2 text-xs text-red-400">
+                {attachError}
+              </p>
+            )}
             <form
               onSubmit={(e) => void handleSend(e)}
               className="flex gap-2 border-t border-neutral-800 p-3"
             >
+              <input
+                ref={fileInputRef}
+                type="file"
+                className="hidden"
+                onChange={(e) => {
+                  const file = e.target.files?.[0];
+                  e.target.value = "";
+                  if (file) void handleAttachFile(file);
+                }}
+              />
+              <button
+                type="button"
+                onClick={() => fileInputRef.current?.click()}
+                title="Attach a file"
+                className="rounded-md border border-neutral-700 px-3 py-2 text-sm hover:bg-neutral-900"
+              >
+                📎
+              </button>
               <input
                 value={draft}
                 onChange={(e) => handleDraftChange(e.target.value)}

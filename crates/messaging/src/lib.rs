@@ -14,7 +14,7 @@
 //! edit/delete, and search are still Phase 5 work in progress
 //! (`docs/roadmap.md`).
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use namphar_vc_common::Id;
 use namphar_vc_common::pagination::{Cursor, Page, clamp_page_size};
@@ -25,9 +25,56 @@ use namphar_vc_database::repositories::{
 use namphar_vc_protocol::rest::conversation::{
     ConversationDto, ConversationMemberDto, ConversationMembershipDto,
 };
-use namphar_vc_protocol::rest::message::MessageDto;
+use namphar_vc_protocol::rest::message::{AttachmentDto, MessageDto, ReactionDto};
 use sqlx::PgPool;
 use time::OffsetDateTime;
+
+/// Allow-list of attachment MIME types (`docs/security/security-model.md`
+/// §8) — matched against the *sniffed* type (actual file bytes via
+/// `infer`), never the client-supplied `Content-Type` or filename
+/// extension alone.
+pub const ALLOWED_ATTACHMENT_MIME_TYPES: &[&str] = &[
+    "image/png",
+    "image/jpeg",
+    "image/gif",
+    "image/webp",
+    "audio/mpeg",
+    "audio/ogg",
+    "audio/wav",
+    "video/mp4",
+    "video/webm",
+    "application/pdf",
+    "text/plain",
+];
+
+/// MIME types safe to render `Content-Disposition: inline` for (so a chat
+/// client can preview them directly) — a stricter sub-list of
+/// `ALLOWED_ATTACHMENT_MIME_TYPES`. Everything else is served as a forced
+/// download, per the "non-executable path/content-disposition posture"
+/// requirement in `docs/security/security-model.md` §8.
+pub const INLINE_SAFE_ATTACHMENT_MIME_TYPES: &[&str] =
+    &["image/png", "image/jpeg", "image/gif", "image/webp"];
+
+pub const MAX_ATTACHMENT_SIZE_BYTES: usize = 25 * 1024 * 1024;
+pub const MAX_ATTACHMENTS_PER_MESSAGE: i64 = 10;
+
+/// Abstracts *where* attachment bytes are persisted so `crates/messaging`'s
+/// business logic (validation, authorization, DB bookkeeping) stays
+/// testable without real filesystem I/O — same DI pattern as
+/// `namphar_vc_voice::SfuAdapter`. `services/api-server` wires in the real
+/// local-filesystem implementation; tests inject an in-memory fake.
+#[async_trait::async_trait]
+pub trait AttachmentStorage: Send + Sync {
+    /// Persists `bytes` under a server-generated name (the implementation
+    /// must never use caller-provided data for the resulting path/filename —
+    /// see the no-path-traversal requirement in
+    /// `docs/security/security-model.md` §8) and returns the opaque
+    /// `storage_path` to record in `message_attachments.storage_path`.
+    async fn save(&self, bytes: &[u8], extension: &str) -> std::io::Result<String>;
+
+    /// Reads back previously-saved bytes by `storage_path`.
+    async fn read(&self, storage_path: &str) -> std::io::Result<Vec<u8>>;
+}
 
 /// Conversation roles, in `docs/database/erd.md`'s `conversation_members.role`
 /// sense, that may manage group membership (add/remove members other than
@@ -389,7 +436,7 @@ pub async fn send_message(
         .filter(|id| *id != sender_id)
         .collect();
 
-    Ok((to_message_dto(message), recipients))
+    Ok((to_message_dto(message, Vec::new(), Vec::new()), recipients))
 }
 
 /// Keyset-paginated message history for a conversation the caller must be a
@@ -441,8 +488,20 @@ pub async fn list_messages(
         None
     };
 
+    let message_ids: Vec<Id> = rows.iter().map(|m| m.id).collect();
+    let mut reactions_by_message =
+        reactions_by_message_map(pool, &message_ids, requester_id).await?;
+    let mut attachments_by_message = attachments_by_message_map(pool, &message_ids).await?;
+
     Ok(Page {
-        items: rows.into_iter().map(to_message_dto).collect(),
+        items: rows
+            .into_iter()
+            .map(|m| {
+                let reactions = reactions_by_message.remove(&m.id).unwrap_or_default();
+                let attachments = attachments_by_message.remove(&m.id).unwrap_or_default();
+                to_message_dto(m, reactions, attachments)
+            })
+            .collect(),
         next_cursor,
     })
 }
@@ -537,7 +596,14 @@ pub async fn edit_message(
         .filter(|id| *id != requester_id)
         .collect();
 
-    Ok((to_message_dto(updated), recipients))
+    let reactions = reactions_for_one(pool, message_id, requester_id).await?;
+    let attachments = MessageRepository::new(pool)
+        .attachments_for_messages(&[message_id])
+        .await?
+        .into_iter()
+        .map(to_attachment_dto)
+        .collect();
+    Ok((to_message_dto(updated, reactions, attachments), recipients))
 }
 
 /// Soft-deletes a message. Same author-or-moderator authorization as
@@ -570,7 +636,45 @@ pub async fn delete_message(
         .filter(|id| *id != requester_id)
         .collect();
 
-    Ok((to_message_dto(deleted), recipients))
+    // `to_message_dto` blanks `reactions`/`attachments` for a deleted message
+    // anyway (same as it blanks `body`), so there's no need to fetch them here.
+    Ok((to_message_dto(deleted, Vec::new(), Vec::new()), recipients))
+}
+
+/// Full-text search across every message in every conversation `user_id`
+/// belongs to — the same authorization boundary as `list_messages`/
+/// `catch_up` (`docs/roadmap.md` Phase 5: "within conversations the caller
+/// is a member of, respecting the same authorization boundary as history
+/// fetches"). An empty/whitespace-only query returns no results rather than
+/// erroring, since there's nothing meaningful to search for.
+pub async fn search_messages(
+    pool: &PgPool,
+    user_id: Id,
+    query: &str,
+    limit: Option<u32>,
+) -> Result<Vec<MessageDto>, AppError> {
+    let query = query.trim();
+    if query.is_empty() {
+        return Ok(Vec::new());
+    }
+
+    let limit = clamp_page_size(limit);
+    let rows = MessageRepository::new(pool)
+        .search(user_id, query, i64::from(limit))
+        .await?;
+
+    let message_ids: Vec<Id> = rows.iter().map(|m| m.id).collect();
+    let mut reactions_by_message = reactions_by_message_map(pool, &message_ids, user_id).await?;
+    let mut attachments_by_message = attachments_by_message_map(pool, &message_ids).await?;
+
+    Ok(rows
+        .into_iter()
+        .map(|m| {
+            let reactions = reactions_by_message.remove(&m.id).unwrap_or_default();
+            let attachments = attachments_by_message.remove(&m.id).unwrap_or_default();
+            to_message_dto(m, reactions, attachments)
+        })
+        .collect())
 }
 
 /// Whether `user_id` may address `conversation_id` — used by the WS gateway
@@ -606,7 +710,356 @@ pub async fn catch_up(
         .await?;
     let truncated = rows.len() as u32 > limit;
     rows.truncate(limit as usize);
-    Ok((rows.into_iter().map(to_message_dto).collect(), truncated))
+
+    let message_ids: Vec<Id> = rows.iter().map(|m| m.id).collect();
+    let mut reactions_by_message = reactions_by_message_map(pool, &message_ids, user_id).await?;
+    let mut attachments_by_message = attachments_by_message_map(pool, &message_ids).await?;
+
+    let items = rows
+        .into_iter()
+        .map(|m| {
+            let reactions = reactions_by_message.remove(&m.id).unwrap_or_default();
+            let attachments = attachments_by_message.remove(&m.id).unwrap_or_default();
+            to_message_dto(m, reactions, attachments)
+        })
+        .collect();
+    Ok((items, truncated))
+}
+
+/// Reaction counts (grouped by emoji, with `me` relative to `viewer_id`) for
+/// a batch of messages in one query — used wherever a page of messages is
+/// returned, so `MessageDto.reactions` never costs an N+1.
+async fn reactions_by_message_map(
+    pool: &PgPool,
+    message_ids: &[Id],
+    viewer_id: Id,
+) -> Result<HashMap<Id, Vec<ReactionDto>>, AppError> {
+    let rows = MessageRepository::new(pool)
+        .reactions_for_messages(message_ids, viewer_id)
+        .await?;
+    let mut map: HashMap<Id, Vec<ReactionDto>> = HashMap::new();
+    for row in rows {
+        map.entry(row.message_id).or_default().push(ReactionDto {
+            emoji: row.emoji,
+            count: row.count,
+            me: row.me,
+        });
+    }
+    Ok(map)
+}
+
+/// Attachments for a batch of messages, grouped by `message_id` — same
+/// batching rationale as `reactions_by_message_map`.
+async fn attachments_by_message_map(
+    pool: &PgPool,
+    message_ids: &[Id],
+) -> Result<HashMap<Id, Vec<AttachmentDto>>, AppError> {
+    let rows = MessageRepository::new(pool)
+        .attachments_for_messages(message_ids)
+        .await?;
+    let mut map: HashMap<Id, Vec<AttachmentDto>> = HashMap::new();
+    for row in rows {
+        map.entry(row.message_id)
+            .or_default()
+            .push(to_attachment_dto(row));
+    }
+    Ok(map)
+}
+
+fn to_attachment_dto(attachment: namphar_vc_database::models::MessageAttachment) -> AttachmentDto {
+    AttachmentDto {
+        id: attachment.id,
+        file_name: attachment.file_name,
+        content_type: attachment.content_type,
+        size_bytes: attachment.size_bytes,
+    }
+}
+
+async fn reactions_for_one(
+    pool: &PgPool,
+    message_id: Id,
+    viewer_id: Id,
+) -> Result<Vec<ReactionDto>, AppError> {
+    Ok(reactions_by_message_map(pool, &[message_id], viewer_id)
+        .await?
+        .remove(&message_id)
+        .unwrap_or_default())
+}
+
+/// Outcome of toggling a reaction: the conversation + message it belongs to
+/// (for the WS broadcast's `conversation_id` scoping) and the emoji's new
+/// total count, alongside every *other* conversation member to fan
+/// `message.reaction_added`/`message.reaction_removed` out to — same
+/// recipient convention as `send_message`/`edit_message`.
+pub struct ReactionOutcome {
+    pub conversation_id: Id,
+    pub message_id: Id,
+    pub emoji: String,
+    pub count: i64,
+}
+
+/// Adds a reaction to a message the caller must be a member of the
+/// conversation for. Idempotent: reacting with an emoji you already used on
+/// this message is a no-op (not an error), matching the REST doc's
+/// documented behavior (`docs/api/rest-api.md` §Messages).
+pub async fn add_reaction(
+    pool: &PgPool,
+    message_id: Id,
+    user_id: Id,
+    emoji: &str,
+) -> Result<(ReactionOutcome, Vec<Id>), AppError> {
+    let emoji = emoji.trim();
+    if emoji.is_empty() {
+        return Err(AppError::Validation("emoji must not be empty".into()));
+    }
+
+    let messages = MessageRepository::new(pool);
+    let message = messages
+        .find_by_id(message_id)
+        .await?
+        .ok_or(AppError::NotFound)?;
+
+    let conversations = ConversationRepository::new(pool);
+    if !conversations
+        .is_member(message.conversation_id, user_id)
+        .await?
+    {
+        return Err(AppError::Forbidden);
+    }
+
+    let count = messages.add_reaction(message_id, user_id, emoji).await?;
+    let recipients = conversations
+        .member_ids(message.conversation_id)
+        .await?
+        .into_iter()
+        .filter(|id| *id != user_id)
+        .collect();
+
+    Ok((
+        ReactionOutcome {
+            conversation_id: message.conversation_id,
+            message_id,
+            emoji: emoji.to_string(),
+            count,
+        },
+        recipients,
+    ))
+}
+
+/// Removes the caller's own reaction from a message (a no-op if it wasn't
+/// there). Same membership check as `add_reaction`; unlike message
+/// edit/delete there is no moderator override — a reaction is purely
+/// personal, so only its own author can remove it.
+pub async fn remove_reaction(
+    pool: &PgPool,
+    message_id: Id,
+    user_id: Id,
+    emoji: &str,
+) -> Result<(ReactionOutcome, Vec<Id>), AppError> {
+    let emoji = emoji.trim();
+    if emoji.is_empty() {
+        return Err(AppError::Validation("emoji must not be empty".into()));
+    }
+
+    let messages = MessageRepository::new(pool);
+    let message = messages
+        .find_by_id(message_id)
+        .await?
+        .ok_or(AppError::NotFound)?;
+
+    let conversations = ConversationRepository::new(pool);
+    if !conversations
+        .is_member(message.conversation_id, user_id)
+        .await?
+    {
+        return Err(AppError::Forbidden);
+    }
+
+    let count = messages.remove_reaction(message_id, user_id, emoji).await?;
+    let recipients = conversations
+        .member_ids(message.conversation_id)
+        .await?
+        .into_iter()
+        .filter(|id| *id != user_id)
+        .collect();
+
+    Ok((
+        ReactionOutcome {
+            conversation_id: message.conversation_id,
+            message_id,
+            emoji: emoji.to_string(),
+            count,
+        },
+        recipients,
+    ))
+}
+
+/// Outcome of a successful attachment upload: the conversation + message it
+/// belongs to (for the WS broadcast's `conversation_id` scoping) and the new
+/// attachment, alongside every *other* conversation member to fan
+/// `message.attachment_added` out to — same recipient convention as
+/// `send_message`/`add_reaction`.
+pub struct AttachmentOutcome {
+    pub conversation_id: Id,
+    pub message_id: Id,
+    pub attachment: AttachmentDto,
+}
+
+/// Uploads and attaches a file to an already-existing message. Author-only —
+/// no moderator override, since attaching a file is an act of composing
+/// one's own message rather than a moderation action (same reasoning as why
+/// reactions have no moderator override).
+///
+/// Validates `bytes.len()` against `MAX_ATTACHMENT_SIZE_BYTES`, sniffs the
+/// *actual file bytes'* MIME type via `infer` — never trusting a
+/// client-supplied `Content-Type` header or filename extension — against
+/// `ALLOWED_ATTACHMENT_MIME_TYPES`, and enforces
+/// `MAX_ATTACHMENTS_PER_MESSAGE` per message (`docs/security/security-model.md`
+/// §8).
+pub async fn add_attachment(
+    pool: &PgPool,
+    storage: &dyn AttachmentStorage,
+    message_id: Id,
+    requester_id: Id,
+    file_name: &str,
+    bytes: &[u8],
+) -> Result<(AttachmentOutcome, Vec<Id>), AppError> {
+    if bytes.is_empty() {
+        return Err(AppError::Validation("attachment must not be empty".into()));
+    }
+    if bytes.len() > MAX_ATTACHMENT_SIZE_BYTES {
+        return Err(AppError::PayloadTooLarge(format!(
+            "attachment exceeds the {MAX_ATTACHMENT_SIZE_BYTES}-byte limit"
+        )));
+    }
+
+    // `infer` sniffs binary magic numbers only — there's no signature for
+    // plain text, so it returns `None` for every `.txt`-like upload. Without
+    // this fallback, `text/plain` could never actually be reached despite
+    // being on `ALLOWED_ATTACHMENT_MIME_TYPES`.
+    let (content_type, extension): (&str, &str) = match infer::get(bytes) {
+        Some(sniffed) => (sniffed.mime_type(), sniffed.extension()),
+        None if looks_like_plain_text(bytes) => ("text/plain", "txt"),
+        None => return Err(AppError::Validation("unrecognized file type".into())),
+    };
+    if !ALLOWED_ATTACHMENT_MIME_TYPES.contains(&content_type) {
+        return Err(AppError::Validation(format!(
+            "attachment type \"{content_type}\" is not allowed"
+        )));
+    }
+
+    let messages = MessageRepository::new(pool);
+    let message = messages
+        .find_by_id(message_id)
+        .await?
+        .ok_or(AppError::NotFound)?;
+
+    if message.sender_id != Some(requester_id) {
+        return Err(AppError::Forbidden);
+    }
+
+    if messages.attachment_count(message_id).await? >= MAX_ATTACHMENTS_PER_MESSAGE {
+        return Err(AppError::Validation(
+            "message already has the maximum number of attachments".into(),
+        ));
+    }
+
+    let storage_path = storage
+        .save(bytes, extension)
+        .await
+        .map_err(|err| AppError::Internal(Box::new(err)))?;
+
+    let row = messages
+        .add_attachment(
+            namphar_vc_common::new_id(),
+            message_id,
+            &sanitize_file_name(file_name),
+            content_type,
+            bytes.len() as i64,
+            &storage_path,
+        )
+        .await?;
+
+    let recipients = ConversationRepository::new(pool)
+        .member_ids(message.conversation_id)
+        .await?
+        .into_iter()
+        .filter(|id| *id != requester_id)
+        .collect();
+
+    Ok((
+        AttachmentOutcome {
+            conversation_id: message.conversation_id,
+            message_id,
+            attachment: to_attachment_dto(row),
+        },
+        recipients,
+    ))
+}
+
+/// Enough information for the route handler to stream an attachment's bytes
+/// back with the correct response headers.
+pub struct AttachmentDownload {
+    pub file_name: String,
+    pub content_type: String,
+    pub storage_path: String,
+}
+
+/// Authorizes and resolves an attachment download: the requester must be a
+/// member of the conversation the owning message belongs to. A tombstoned
+/// (soft-deleted) message's attachments are not downloadable, same as they're
+/// hidden from `MessageDto.attachments`.
+pub async fn get_attachment_for_download(
+    pool: &PgPool,
+    attachment_id: Id,
+    requester_id: Id,
+) -> Result<AttachmentDownload, AppError> {
+    let messages = MessageRepository::new(pool);
+    let attachment = messages
+        .find_attachment(attachment_id)
+        .await?
+        .ok_or(AppError::NotFound)?;
+
+    let message = messages
+        .find_by_id(attachment.message_id)
+        .await?
+        .ok_or(AppError::NotFound)?;
+
+    if !ConversationRepository::new(pool)
+        .is_member(message.conversation_id, requester_id)
+        .await?
+    {
+        return Err(AppError::Forbidden);
+    }
+
+    Ok(AttachmentDownload {
+        file_name: attachment.file_name,
+        content_type: attachment.content_type,
+        storage_path: attachment.storage_path,
+    })
+}
+
+/// Whether `bytes` look like plain text: valid UTF-8 with no NUL bytes and no
+/// control characters other than the common whitespace ones. Used only as a
+/// fallback when `infer` finds no binary signature — see its call site.
+fn looks_like_plain_text(bytes: &[u8]) -> bool {
+    std::str::from_utf8(bytes).is_ok_and(|s| {
+        s.chars()
+            .all(|c| !c.is_control() || matches!(c, '\n' | '\r' | '\t'))
+    })
+}
+
+/// Strips directory components and clamps length — defense in depth even
+/// though `file_name` is never used to construct the actual storage path
+/// (`storage_path` is always server-generated; see `AttachmentStorage::save`).
+fn sanitize_file_name(file_name: &str) -> String {
+    let base = file_name
+        .rsplit(['/', '\\'])
+        .next()
+        .unwrap_or(file_name)
+        .trim();
+    let base = if base.is_empty() { "file" } else { base };
+    base.chars().take(255).collect()
 }
 
 fn to_conversation_dto(
@@ -638,7 +1091,11 @@ fn to_conversation_dto(
     }
 }
 
-fn to_message_dto(message: namphar_vc_database::models::Message) -> MessageDto {
+fn to_message_dto(
+    message: namphar_vc_database::models::Message,
+    reactions: Vec<ReactionDto>,
+    attachments: Vec<AttachmentDto>,
+) -> MessageDto {
     let is_deleted = message.deleted_at.is_some();
     MessageDto {
         id: message.id,
@@ -650,6 +1107,12 @@ fn to_message_dto(message: namphar_vc_database::models::Message) -> MessageDto {
         body: if is_deleted { None } else { message.content },
         is_edited: message.edited_at.is_some(),
         is_deleted,
+        // A tombstone shows neither body, reactions, nor attachments — same
+        // reasoning as blanking `body` above, even though the rows aren't
+        // purged until the retention-window cleanup job hard-deletes the
+        // message itself (`docs/database/erd.md` §7).
+        reactions: if is_deleted { Vec::new() } else { reactions },
+        attachments: if is_deleted { Vec::new() } else { attachments },
         created_at: message.created_at,
     }
 }

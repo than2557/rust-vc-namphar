@@ -26,6 +26,19 @@ export interface ConversationMembershipDto {
   joined_at: string;
 }
 
+export interface ReactionDto {
+  emoji: string;
+  count: number;
+  me: boolean;
+}
+
+export interface AttachmentDto {
+  id: string;
+  file_name: string;
+  content_type: string;
+  size_bytes: number;
+}
+
 export interface MessageDto {
   id: string;
   conversation_id: string;
@@ -33,7 +46,15 @@ export interface MessageDto {
   body: string | null;
   is_edited: boolean;
   is_deleted: boolean;
+  reactions: ReactionDto[];
+  attachments: AttachmentDto[];
   created_at: string;
+}
+
+export interface ReactionCountDto {
+  message_id: string;
+  emoji: string;
+  count: number;
 }
 
 export interface PublicUserDto {

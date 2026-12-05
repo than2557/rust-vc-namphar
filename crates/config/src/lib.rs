@@ -58,6 +58,9 @@ pub struct AppConfig {
     pub turn_tls_port: Option<u16>,
     /// How long a minted TURN credential remains valid, in seconds.
     pub turn_credential_ttl_seconds: i64,
+    /// Directory message attachments are saved to (created on startup if
+    /// missing) — see `docs/security/security-model.md` §8.
+    pub attachments_dir: String,
 }
 
 impl AppConfig {
@@ -91,6 +94,8 @@ impl AppConfig {
             turn_listen_port: parse_or("TURN_LISTEN_PORT", 3478)? as u16,
             turn_tls_port: Some(parse_or("TURN_TLS_LISTENING_PORT", 5349)? as u16),
             turn_credential_ttl_seconds: parse_or("TURN_CREDENTIAL_TTL_SECONDS", 3600)?,
+            attachments_dir: env::var("ATTACHMENTS_DIR")
+                .unwrap_or_else(|_| "./data/attachments".to_string()),
         })
     }
 }

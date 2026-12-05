@@ -37,6 +37,11 @@ impl IntoResponse for ApiError {
             AppError::UnprocessableEntity(code, message) => {
                 (StatusCode::UNPROCESSABLE_ENTITY, *code, message.clone())
             }
+            AppError::PayloadTooLarge(_) => (
+                StatusCode::PAYLOAD_TOO_LARGE,
+                "payload_too_large",
+                self.0.to_string(),
+            ),
             AppError::Internal(err) => {
                 tracing::error!(error = %err, "internal error");
                 (

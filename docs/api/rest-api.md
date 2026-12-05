@@ -465,21 +465,21 @@ Response `200 OK`:
 
 ### `POST /conversations/{conversation_id}/messages`
 
-Create a new message. Attachment upload is a two-step process in this spec: attachments
-are uploaded separately and referenced by ID (kept out of this JSON endpoint to keep the
-message-create path uniformly `application/json`); the exact attachment-upload endpoint
-shape is an implementation detail of Phase 5 and is referenced here by the
-`attachment_ids` field it populates.
+Create a new message. Attachments are a separate step, *after* the message exists
+(`message_attachments.message_id` is a `NOT NULL` foreign key — see
+`docs/database/erd.md` §2 — so an attachment can only ever reference an
+already-created message): post the message body first, then call
+`POST /messages/{message_id}/attachments` for each file to attach.
 
 Request:
 ```json
-{ "body": "hey, pushed the signaling crate", "attachment_ids": [] }
+{ "body": "hey, pushed the signaling crate" }
 ```
 
 Response `201 Created`: created message object (same shape as in the list above).
 
 Errors: `403 forbidden` (not a member / conversation is read-only for this role),
-`400 validation_error` (empty body with no attachments), `413 payload_too_large`.
+`422 validation_error` (empty body).
 
 ### `PATCH /messages/{message_id}`
 
@@ -515,6 +515,98 @@ Response `201 Created`:
 ```json
 { "message_id": "018f2010-...", "emoji": "👍", "count": 2 }
 ```
+
+Errors: `403 forbidden` (not a member), `404 not_found` (message doesn't exist or is
+deleted — a deleted message's reactions are hidden, so it can't be reacted to further).
+
+### `DELETE /messages/{message_id}/reactions/{emoji}`
+
+Remove the caller's own reaction (idempotent — a no-op if they hadn't reacted with this
+emoji). There is no moderator override here, unlike message edit/delete: a reaction is
+purely personal, so only its own author can remove it.
+
+Response `200 OK`:
+```json
+{ "message_id": "018f2010-...", "emoji": "👍", "count": 1 }
+```
+
+Errors: `403 forbidden` (not a member), `404 not_found` (message doesn't exist or is
+deleted).
+
+### `POST /messages/{message_id}/attachments`
+
+Upload a file and attach it to an already-existing message the caller authored (no
+moderator override — attaching a file is composing one's own message, not a moderation
+action, same reasoning as reactions having no moderator override).
+
+Request: `multipart/form-data` with a single `file` field. Capped at 25 MiB
+(`namphar_vc_messaging::MAX_ATTACHMENT_SIZE_BYTES`), enforced both by a per-route body
+limit and again at the application layer. The actual file bytes are sniffed (magic
+number, via the `infer` crate, with a plain-text fallback for files with no binary
+signature) against an allow-list — never the client-supplied `Content-Type` header or
+filename extension (`docs/security/security-model.md` §8). Allowed types: `image/png`,
+`image/jpeg`, `image/gif`, `image/webp`, `audio/mpeg`, `audio/ogg`, `audio/wav`,
+`video/mp4`, `video/webm`, `application/pdf`, `text/plain`. At most 10 attachments per
+message.
+
+Response `201 Created`:
+```json
+{
+  "id": "018f2020-...",
+  "file_name": "diagram.png",
+  "content_type": "image/png",
+  "size_bytes": 48213
+}
+```
+
+Broadcasts `message.attachment_added` to every other conversation member (see
+`docs/api/websocket-events.md`).
+
+Errors: `403 forbidden` (not the message's author), `404 not_found` (message doesn't
+exist or is deleted), `413 payload_too_large`, `422 validation_error` (unrecognized or
+disallowed file type, or the message already has the maximum number of attachments).
+
+### `GET /attachments/{attachment_id}`
+
+Download an attachment's bytes. The caller must be a member of the conversation the
+owning message belongs to (a tombstoned message's attachments are not downloadable,
+same as they're hidden from `MessageDto.attachments`). Served with
+`Content-Disposition: inline` for the image types in the allow-list above (so a client
+can preview them directly) and `Content-Disposition: attachment` for everything else —
+a forced download rather than letting the browser execute a non-media upload as script
+(`docs/security/security-model.md` §8's non-executable content-disposition posture).
+
+Response `200 OK`: the raw file bytes, `Content-Type` set to the stored (sniffed) MIME
+type.
+
+Errors: `403 forbidden` (not a member), `404 not_found` (attachment, or its owning
+message, doesn't exist or is deleted).
+
+### `GET /messages/search`
+
+Full-text search across every message in every conversation the caller is a member of
+— the same authorization boundary as `GET /conversations/{conversation_id}/messages`
+(`docs/roadmap.md` Phase 5). Uses Postgres `to_tsvector`/`plainto_tsquery` (English
+dictionary — stemming, stop-words), not a substring match, so e.g. `"shipped"` matches
+a stored `"shipping"`. Ranked by relevance (`ts_rank`), newest first as a tiebreaker. A
+tombstoned message's cleared body never matches. Unlike history, this is a flat
+capped list (relevance order doesn't page the way keyset history does), not
+keyset-paginated.
+
+Query:
+```
+GET /messages/search?q=release%20notes&limit=20
+```
+
+`limit` is clamped the same way as history's `limit` (default 50, max 200). An empty or
+whitespace-only `q` returns an empty result rather than an error.
+
+Response `200 OK`: same `{ "data": [...] }` shape as the history endpoint above, one
+entry per matching message across (potentially) many different conversations — each
+entry's own `conversation_id` says which.
+
+Errors: none beyond the usual `401 unauthorized` for a missing/invalid token — an
+unmatched or empty query is a normal empty result, not an error.
 
 ---
 
