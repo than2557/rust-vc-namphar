@@ -134,14 +134,10 @@ async fn list_notifications_is_paginated_newest_first() {
     assert_eq!(first_page.items.len(), 2);
     let next_cursor = first_page.next_cursor.expect("more pages remain");
 
-    let second_page = namphar_vc_notifications::list_notifications(
-        &pool,
-        bob.id,
-        Some(2),
-        Some(&next_cursor),
-    )
-    .await
-    .expect("list page 2");
+    let second_page =
+        namphar_vc_notifications::list_notifications(&pool, bob.id, Some(2), Some(&next_cursor))
+            .await
+            .expect("list page 2");
     assert_eq!(second_page.items.len(), 1);
     assert!(second_page.next_cursor.is_none());
 
@@ -257,9 +253,10 @@ async fn update_preferences_is_a_partial_update() {
     namphar_vc_notifications::update_preferences(&pool, alice.id, Some(false), None, None)
         .await
         .expect("disable mentions");
-    let prefs = namphar_vc_notifications::update_preferences(&pool, alice.id, None, Some(false), None)
-        .await
-        .expect("disable direct messages");
+    let prefs =
+        namphar_vc_notifications::update_preferences(&pool, alice.id, None, Some(false), None)
+            .await
+            .expect("disable direct messages");
 
     assert!(!prefs.mentions_enabled);
     assert!(!prefs.direct_messages_enabled);

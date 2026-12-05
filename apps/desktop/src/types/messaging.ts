@@ -82,6 +82,7 @@ export interface PublicUserDto {
   id: string;
   username: string;
   display_name: string;
+  avatar_url: string | null;
 }
 
 export interface DataResponse<T> {

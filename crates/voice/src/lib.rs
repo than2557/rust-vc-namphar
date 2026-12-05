@@ -760,6 +760,7 @@ mod tests {
             turn_tls_port: Some(5349),
             turn_credential_ttl_seconds: 3600,
             attachments_dir: "./data/attachments".into(),
+            avatars_dir: "./data/avatars".into(),
         }
     }
 }

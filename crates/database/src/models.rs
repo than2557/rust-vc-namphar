@@ -18,6 +18,20 @@ pub struct User {
     pub deleted_at: Option<OffsetDateTime>,
 }
 
+/// A user's optional, editable profile fields (Phase 5 — profile editing).
+/// No row exists until the user sets a bio or avatar at least once; absence
+/// is treated as "nothing set" by callers, not as a row-per-user invariant
+/// the backend must maintain (same pattern as `NotificationPreferences`).
+#[derive(Debug, Clone, sqlx::FromRow)]
+pub struct UserProfile {
+    pub user_id: Id,
+    pub avatar_url: Option<String>,
+    pub banner_url: Option<String>,
+    pub bio: Option<String>,
+    pub created_at: OffsetDateTime,
+    pub updated_at: OffsetDateTime,
+}
+
 #[derive(Debug, Clone, sqlx::FromRow)]
 pub struct Device {
     pub id: Id,
@@ -36,6 +50,10 @@ pub struct UserSession {
     pub user_id: Id,
     pub device_id: Option<Id>,
     pub refresh_token_hash: String,
+    /// The hash this session's `refresh_token_hash` replaced on its last
+    /// rotation, if any — lets a replayed, already-rotated refresh token be
+    /// recognized as reuse instead of just "not found" (`SessionRepository::rotate`).
+    pub previous_refresh_token_hash: Option<String>,
     pub current_access_token_id: Option<Id>,
     pub user_agent: Option<String>,
     pub ip_address: Option<String>,

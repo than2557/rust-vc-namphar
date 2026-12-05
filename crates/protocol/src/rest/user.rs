@@ -2,32 +2,39 @@ use namphar_vc_common::Id;
 use serde::{Deserialize, Serialize};
 use time::OffsetDateTime;
 
-/// Public-facing user representation. Never includes `password_hash`.
+/// Full profile representation of the authenticated caller themselves
+/// (`GET`/`PATCH /users/me`). Never includes `password_hash`.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct UserDto {
     pub id: Id,
     pub username: String,
     pub email: String,
     pub display_name: String,
+    pub avatar_url: Option<String>,
+    pub bio: Option<String>,
     #[serde(with = "time::serde::rfc3339")]
     pub created_at: OffsetDateTime,
 }
 
-#[derive(Debug, Clone, Deserialize)]
+/// Partial update for `PATCH /users/me`. An absent field is left untouched;
+/// sending an empty string for `bio` clears it.
+#[derive(Debug, Clone, Default, Deserialize)]
 pub struct UpdateCurrentUserRequest {
+    #[serde(default)]
     pub display_name: Option<String>,
+    #[serde(default)]
+    pub bio: Option<String>,
 }
 
-/// A minimal, privacy-safe user representation for looking up *another*
-/// user (e.g. to start a direct conversation) — deliberately excludes
-/// `email`. The full `GET /users/{id}` / `GET /users/search` surface from
-/// `docs/api/rest-api.md` is Phase 5 work; this is a small, pragmatic
-/// stand-in scoped to exactly what Phase 2's "start a DM" UI flow needs.
+/// A privacy-safe public profile view — used for both `GET /users/{id}`
+/// and the `GET /users/lookup` stand-in the "start a DM" flow uses.
+/// Deliberately excludes `email`.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct PublicUserDto {
     pub id: Id,
     pub username: String,
     pub display_name: String,
+    pub avatar_url: Option<String>,
 }
 
 #[derive(Debug, Clone, Deserialize)]

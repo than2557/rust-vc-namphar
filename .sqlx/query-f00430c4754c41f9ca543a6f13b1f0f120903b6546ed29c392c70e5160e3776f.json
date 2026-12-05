@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "\n            INSERT INTO user_sessions\n                (id, user_id, device_id, refresh_token_hash, current_access_token_id,\n                 user_agent, ip_address, expires_at)\n            VALUES ($1, $2, $3, $4, $5, $6, $7, $8)\n            RETURNING id, user_id, device_id, refresh_token_hash, current_access_token_id,\n                      user_agent, ip_address, expires_at, revoked_at, created_at, updated_at\n            ",
+  "query": "\n            SELECT id, user_id, device_id, refresh_token_hash, previous_refresh_token_hash,\n                   current_access_token_id, user_agent, ip_address, expires_at, revoked_at,\n                   created_at, updated_at\n            FROM user_sessions\n            WHERE previous_refresh_token_hash = $1\n            ",
   "describe": {
     "columns": [
       {
@@ -49,6 +49,17 @@
       },
       {
         "ordinal": 4,
+        "name": "previous_refresh_token_hash",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "user_sessions",
+            "name": "previous_refresh_token_hash"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
         "name": "current_access_token_id",
         "type_info": "Uuid",
         "origin": {
@@ -59,7 +70,7 @@
         }
       },
       {
-        "ordinal": 5,
+        "ordinal": 6,
         "name": "user_agent",
         "type_info": "Text",
         "origin": {
@@ -70,7 +81,7 @@
         }
       },
       {
-        "ordinal": 6,
+        "ordinal": 7,
         "name": "ip_address",
         "type_info": "Text",
         "origin": {
@@ -81,7 +92,7 @@
         }
       },
       {
-        "ordinal": 7,
+        "ordinal": 8,
         "name": "expires_at",
         "type_info": "Timestamptz",
         "origin": {
@@ -92,7 +103,7 @@
         }
       },
       {
-        "ordinal": 8,
+        "ordinal": 9,
         "name": "revoked_at",
         "type_info": "Timestamptz",
         "origin": {
@@ -103,7 +114,7 @@
         }
       },
       {
-        "ordinal": 9,
+        "ordinal": 10,
         "name": "created_at",
         "type_info": "Timestamptz",
         "origin": {
@@ -114,7 +125,7 @@
         }
       },
       {
-        "ordinal": 10,
+        "ordinal": 11,
         "name": "updated_at",
         "type_info": "Timestamptz",
         "origin": {
@@ -127,14 +138,7 @@
     ],
     "parameters": {
       "Left": [
-        "Uuid",
-        "Uuid",
-        "Uuid",
-        "Text",
-        "Uuid",
-        "Text",
-        "Text",
-        "Timestamptz"
+        "Text"
       ]
     },
     "nullable": [
@@ -145,11 +149,12 @@
       true,
       true,
       true,
+      true,
       false,
       true,
       false,
       false
     ]
   },
-  "hash": "52596810f975d0d397593c7418e8b12a1ca159c252f057509f3b16653a6564de"
+  "hash": "f00430c4754c41f9ca543a6f13b1f0f120903b6546ed29c392c70e5160e3776f"
 }

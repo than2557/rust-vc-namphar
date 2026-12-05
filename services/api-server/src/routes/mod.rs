@@ -13,6 +13,7 @@ use axum::extract::{DefaultBodyLimit, FromRef};
 use axum::routing::{get, post};
 use namphar_vc_core::AppState;
 use namphar_vc_messaging::{AttachmentStorage, MAX_ATTACHMENT_SIZE_BYTES};
+use namphar_vc_users::{AvatarStorage, MAX_AVATAR_SIZE_BYTES};
 use namphar_vc_voice::SfuAdapter;
 use tower_http::cors::CorsLayer;
 use tower_http::trace::TraceLayer;
@@ -27,6 +28,7 @@ pub struct ApiState {
     pub app: AppState,
     pub sfu: Arc<dyn SfuAdapter>,
     pub attachments: Arc<dyn AttachmentStorage>,
+    pub avatars: Arc<dyn AvatarStorage>,
 }
 
 impl FromRef<ApiState> for AppState {
@@ -47,16 +49,24 @@ impl FromRef<ApiState> for Arc<dyn AttachmentStorage> {
     }
 }
 
+impl FromRef<ApiState> for Arc<dyn AvatarStorage> {
+    fn from_ref(state: &ApiState) -> Self {
+        state.avatars.clone()
+    }
+}
+
 pub fn build_router(
     state: AppState,
     sfu: Arc<dyn SfuAdapter>,
     attachments: Arc<dyn AttachmentStorage>,
+    avatars: Arc<dyn AvatarStorage>,
 ) -> Router {
     let cors = build_cors(&state);
     let api_state = ApiState {
         app: state,
         sfu,
         attachments,
+        avatars,
     };
 
     let v1 = Router::new()
@@ -108,6 +118,16 @@ pub fn build_router(
             get(conversations::download_attachment),
         )
         .route("/users/lookup", get(users::lookup_user))
+        .route(
+            "/users/me",
+            get(users::get_current_user).patch(users::update_current_user),
+        )
+        .route(
+            "/users/me/avatar",
+            post(users::upload_avatar).layer(DefaultBodyLimit::max(MAX_AVATAR_SIZE_BYTES)),
+        )
+        .route("/users/{user_id}", get(users::get_public_profile))
+        .route("/avatars/{file_name}", get(users::get_avatar))
         .route("/notifications", get(notifications::list_notifications))
         .route(
             "/notifications/unread-count",

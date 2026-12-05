@@ -5,7 +5,9 @@
 //! calls onto the `/api/v1/auth/*` routes described in `docs/api/rest-api.md`.
 
 use namphar_vc_core::AppError;
-use namphar_vc_database::repositories::{DeviceRepository, SessionRepository, UserRepository};
+use namphar_vc_database::repositories::{
+    DeviceRepository, SessionRepository, UserProfileRepository, UserRepository,
+};
 use namphar_vc_protocol::rest::auth::{
     AuthResponse, LoginRequest, RefreshRequest, RegisterRequest,
 };
@@ -75,7 +77,7 @@ pub async fn register(pool: &PgPool, req: RegisterRequest) -> Result<UserDto, Ap
         )
         .await?;
 
-    Ok(to_user_dto(user))
+    to_user_dto(pool, user).await
 }
 
 pub async fn login(
@@ -111,7 +113,7 @@ pub async fn login(
         None
     };
 
-    issue_session(
+    let (access_token, refresh_token, expires_in) = issue_session(
         pool,
         jwt_keys,
         access_ttl,
@@ -121,9 +123,10 @@ pub async fn login(
         user_agent,
         ip_address,
     )
-    .await
-    .map(|(access_token, refresh_token, expires_in)| AuthResponse {
-        user: to_user_dto(user),
+    .await?;
+
+    Ok(AuthResponse {
+        user: to_user_dto(pool, user).await?,
         access_token,
         refresh_token,
         expires_in,
@@ -141,10 +144,26 @@ pub async fn refresh(
     let users = UserRepository::new(pool);
 
     let incoming_hash = jwt::hash_refresh_token(&req.refresh_token);
-    let session = sessions
-        .find_active_by_refresh_hash(&incoming_hash)
-        .await?
-        .ok_or(AppError::Unauthorized)?;
+    let session = match sessions.find_active_by_refresh_hash(&incoming_hash).await? {
+        Some(session) => session,
+        None => {
+            // Not the current refresh token for any active session. If it's
+            // the *previous* hash of some session, that token was already
+            // rotated away and is being replayed — e.g. a stolen refresh
+            // token used after the legitimate client already refreshed.
+            // Treat this as compromise: revoke the whole session rather than
+            // just rejecting the one request.
+            if let Some(reused) = sessions.find_by_previous_hash(&incoming_hash).await? {
+                tracing::warn!(
+                    session_id = %reused.id,
+                    user_id = %reused.user_id,
+                    "refresh token reuse detected, revoking session"
+                );
+                sessions.revoke(reused.id).await?;
+            }
+            return Err(AppError::Unauthorized);
+        }
+    };
 
     let user = users
         .find_by_id(session.user_id)
@@ -164,15 +183,28 @@ pub async fn refresh(
         .await?;
 
     Ok(AuthResponse {
-        user: to_user_dto(user),
+        user: to_user_dto(pool, user).await?,
         access_token,
         refresh_token: new_refresh.plaintext,
         expires_in: access_ttl.whole_seconds(),
     })
 }
 
-pub async fn logout(pool: &PgPool, session_id: namphar_vc_common::Id) -> Result<(), AppError> {
-    SessionRepository::new(pool).revoke(session_id).await?;
+/// `all_devices` revokes every active session for `user_id` (log out
+/// everywhere, `docs/security/security-model.md` §5) instead of just the
+/// caller's own `session_id`.
+pub async fn logout(
+    pool: &PgPool,
+    user_id: namphar_vc_common::Id,
+    session_id: namphar_vc_common::Id,
+    all_devices: bool,
+) -> Result<(), AppError> {
+    let sessions = SessionRepository::new(pool);
+    if all_devices {
+        sessions.revoke_all_for_user(user_id).await?;
+    } else {
+        sessions.revoke(session_id).await?;
+    }
     Ok(())
 }
 
@@ -184,7 +216,7 @@ pub async fn current_user(
         .find_by_id(user_id)
         .await?
         .ok_or(AppError::NotFound)?;
-    Ok(to_user_dto(user))
+    to_user_dto(pool, user).await
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -225,12 +257,23 @@ async fn issue_session(
     Ok((access_token, refresh.plaintext, access_ttl.whole_seconds()))
 }
 
-fn to_user_dto(user: namphar_vc_database::models::User) -> UserDto {
-    UserDto {
+/// Fetches `user_id`'s `user_profiles` row (if any — Phase 5 profile editing
+/// is optional, there's no row-per-user invariant) so every `UserDto` the
+/// caller gets back — register, login, refresh, `GET /auth/me` — reflects
+/// their actual `avatar_url`/`bio`, not a stale snapshot from account
+/// creation.
+async fn to_user_dto(
+    pool: &PgPool,
+    user: namphar_vc_database::models::User,
+) -> Result<UserDto, AppError> {
+    let profile = UserProfileRepository::new(pool).find(user.id).await?;
+    Ok(UserDto {
         id: user.id,
         username: user.username,
         email: user.email,
         display_name: user.display_name,
+        avatar_url: profile.as_ref().and_then(|p| p.avatar_url.clone()),
+        bio: profile.and_then(|p| p.bio),
         created_at: user.created_at,
-    }
+    })
 }
