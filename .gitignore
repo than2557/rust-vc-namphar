@@ -11,6 +11,10 @@ Thumbs.db
 # defaults) - uploaded file bytes, never source
 /data
 
+# Postgres backups produced by scripts/backup-postgres.ps1 - contains real
+# user data and password hashes, never committed
+/backups
+
 # Tauri build output
 apps/desktop/src-tauri/target
 apps/desktop/src-tauri/gen

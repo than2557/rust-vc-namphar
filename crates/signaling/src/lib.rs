@@ -20,10 +20,11 @@
 //! known-limitations note in the Phase 2 milestone report.
 
 use std::collections::HashMap;
+use std::sync::Arc;
 
 use namphar_vc_common::Id;
 use namphar_vc_protocol::ws::Envelope;
-use tokio::sync::{RwLock, mpsc};
+use tokio::sync::{Notify, RwLock, mpsc};
 
 #[derive(Debug, thiserror::Error)]
 pub enum SignalingError {
@@ -33,7 +34,26 @@ pub enum SignalingError {
 
 struct Connection {
     connection_id: Id,
+    /// The login session (`user_sessions.id`, from the access token's `sid`
+    /// claim) this connection authenticated with — lets a single-session
+    /// revocation (`POST /auth/logout` without `all_devices`) target only
+    /// this connection, distinct from `disconnect_user`'s every-connection
+    /// sweep for `all_devices: true` (`docs/security/security-model.md` §3.1,
+    /// §5).
+    session_id: Id,
     sender: mpsc::UnboundedSender<Envelope>,
+    /// Signaled to force this connection's read loop to exit promptly on
+    /// revocation, independent of client traffic — see `disconnect_session`/
+    /// `disconnect_user` below.
+    shutdown: Arc<Notify>,
+}
+
+/// Handle returned by [`ConnectionRegistry::register`]: everything the WS
+/// handler needs to drive one connection's lifecycle.
+pub struct RegisteredConnection {
+    pub connection_id: Id,
+    pub receiver: mpsc::UnboundedReceiver<Envelope>,
+    pub shutdown: Arc<Notify>,
 }
 
 /// Tracks every currently-open, authenticated WebSocket connection, keyed by
@@ -49,19 +69,28 @@ impl ConnectionRegistry {
         Self::default()
     }
 
-    /// Registers a new connection for `user_id` and returns its unique
-    /// `connection_id` plus the receiving half of its outbound channel — the
-    /// caller (the WS handler) forwards every item from this channel onto
-    /// the actual socket.
-    pub async fn register(&self, user_id: Id) -> (Id, mpsc::UnboundedReceiver<Envelope>) {
+    /// Registers a new connection for `user_id`/`session_id` and returns its
+    /// unique `connection_id`, the receiving half of its outbound channel —
+    /// the caller (the WS handler) forwards every item from this channel
+    /// onto the actual socket — and a `shutdown` handle the handler must
+    /// race its read loop against (`Notify::notified()`) to honor a prompt
+    /// disconnect.
+    pub async fn register(&self, user_id: Id, session_id: Id) -> RegisteredConnection {
         let connection_id = namphar_vc_common::new_id();
         let (sender, receiver) = mpsc::unbounded_channel();
+        let shutdown = Arc::new(Notify::new());
         let mut connections = self.connections.write().await;
         connections.entry(user_id).or_default().push(Connection {
             connection_id,
+            session_id,
             sender,
+            shutdown: shutdown.clone(),
         });
-        (connection_id, receiver)
+        RegisteredConnection {
+            connection_id,
+            receiver,
+            shutdown,
+        }
     }
 
     /// Removes one connection. Safe to call even if it was already removed
@@ -105,6 +134,33 @@ impl ConnectionRegistry {
     pub async fn is_online(&self, user_id: Id) -> bool {
         self.connections.read().await.contains_key(&user_id)
     }
+
+    /// Forces every open connection authenticated with `session_id` to exit
+    /// promptly — a single-session revocation (`POST /auth/logout` without
+    /// `all_devices`, or refresh-token reuse detection,
+    /// `docs/security/security-model.md` §3.1). Does not itself unregister
+    /// the connection; the WS handler's read loop does that on its way out
+    /// once it observes the shutdown signal, same as any other disconnect.
+    pub async fn disconnect_session(&self, user_id: Id, session_id: Id) {
+        let connections = self.connections.read().await;
+        if let Some(entries) = connections.get(&user_id) {
+            for entry in entries.iter().filter(|c| c.session_id == session_id) {
+                entry.shutdown.notify_waiters();
+            }
+        }
+    }
+
+    /// Forces every open connection belonging to `user_id`, across every
+    /// session/device, to exit promptly — "log out everywhere"
+    /// (`POST /auth/logout` with `all_devices: true`).
+    pub async fn disconnect_user(&self, user_id: Id) {
+        let connections = self.connections.read().await;
+        if let Some(entries) = connections.get(&user_id) {
+            for entry in entries {
+                entry.shutdown.notify_waiters();
+            }
+        }
+    }
 }
 
 #[cfg(test)]
@@ -124,27 +180,30 @@ mod tests {
     async fn send_to_user_fans_out_to_all_of_that_users_connections() {
         let registry = ConnectionRegistry::new();
         let user_id = namphar_vc_common::new_id();
+        let session_id = namphar_vc_common::new_id();
 
-        let (_id_a, mut rx_a) = registry.register(user_id).await;
-        let (_id_b, mut rx_b) = registry.register(user_id).await;
+        let mut a = registry.register(user_id, session_id).await;
+        let mut b = registry.register(user_id, session_id).await;
 
         registry.send_to_user(user_id, test_envelope()).await;
 
-        assert!(rx_a.try_recv().is_ok());
-        assert!(rx_b.try_recv().is_ok());
+        assert!(a.receiver.try_recv().is_ok());
+        assert!(b.receiver.try_recv().is_ok());
     }
 
     #[tokio::test]
     async fn unregister_stops_further_delivery_to_that_connection() {
         let registry = ConnectionRegistry::new();
         let user_id = namphar_vc_common::new_id();
+        let session_id = namphar_vc_common::new_id();
 
-        let (conn_id, mut rx) = registry.register(user_id).await;
-        registry.unregister(user_id, conn_id).await;
+        let conn = registry.register(user_id, session_id).await;
+        registry.unregister(user_id, conn.connection_id).await;
 
         registry.send_to_user(user_id, test_envelope()).await;
 
-        assert!(rx.try_recv().is_err());
+        let mut receiver = conn.receiver;
+        assert!(receiver.try_recv().is_err());
         assert!(!registry.is_online(user_id).await);
     }
 
@@ -153,13 +212,65 @@ mod tests {
         let registry = ConnectionRegistry::new();
         let user_a = namphar_vc_common::new_id();
         let user_b = namphar_vc_common::new_id();
+        let session_id = namphar_vc_common::new_id();
 
-        let (_id, mut rx_a) = registry.register(user_a).await;
-        let (_id, mut rx_b) = registry.register(user_b).await;
+        let mut a = registry.register(user_a, session_id).await;
+        let mut b = registry.register(user_b, session_id).await;
 
         registry.send_to_users(&[user_a], test_envelope()).await;
 
-        assert!(rx_a.try_recv().is_ok());
-        assert!(rx_b.try_recv().is_err());
+        assert!(a.receiver.try_recv().is_ok());
+        assert!(b.receiver.try_recv().is_err());
+    }
+
+    /// `Notify::notify_waiters` only wakes tasks already parked on
+    /// `.notified().await` at the moment it's called (no stored permit for a
+    /// not-yet-awaited call, unlike `notify_one`) — mirroring how the real WS
+    /// handler's read loop is always parked in `select!` on this future, so
+    /// spawn a task per connection to actually park on it before asserting.
+    async fn was_notified(shutdown: std::sync::Arc<tokio::sync::Notify>) -> bool {
+        tokio::time::timeout(std::time::Duration::from_millis(200), shutdown.notified())
+            .await
+            .is_ok()
+    }
+
+    #[tokio::test]
+    async fn disconnect_session_notifies_only_that_sessions_connections() {
+        let registry = ConnectionRegistry::new();
+        let user_id = namphar_vc_common::new_id();
+        let session_a = namphar_vc_common::new_id();
+        let session_b = namphar_vc_common::new_id();
+
+        let conn_a = registry.register(user_id, session_a).await;
+        let conn_b = registry.register(user_id, session_b).await;
+
+        let task_a = tokio::spawn(was_notified(conn_a.shutdown));
+        let task_b = tokio::spawn(was_notified(conn_b.shutdown));
+        tokio::task::yield_now().await;
+
+        registry.disconnect_session(user_id, session_a).await;
+
+        assert!(task_a.await.unwrap(), "session a should be notified");
+        assert!(!task_b.await.unwrap(), "session b should not be notified");
+    }
+
+    #[tokio::test]
+    async fn disconnect_user_notifies_every_session() {
+        let registry = ConnectionRegistry::new();
+        let user_id = namphar_vc_common::new_id();
+        let session_a = namphar_vc_common::new_id();
+        let session_b = namphar_vc_common::new_id();
+
+        let conn_a = registry.register(user_id, session_a).await;
+        let conn_b = registry.register(user_id, session_b).await;
+
+        let task_a = tokio::spawn(was_notified(conn_a.shutdown));
+        let task_b = tokio::spawn(was_notified(conn_b.shutdown));
+        tokio::task::yield_now().await;
+
+        registry.disconnect_user(user_id).await;
+
+        assert!(task_a.await.unwrap(), "session a should be notified");
+        assert!(task_b.await.unwrap(), "session b should be notified");
     }
 }

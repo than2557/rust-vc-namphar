@@ -18,6 +18,8 @@ use namphar_vc_voice::SfuAdapter;
 use tower_http::cors::CorsLayer;
 use tower_http::trace::TraceLayer;
 
+use crate::error::ApiError;
+
 /// The composed router state: `AppState` plus the Phase 4 SFU adapter and
 /// the Phase 5 attachment storage backend. Kept separate from `AppState`
 /// itself (rather than adding fields there) so `crates/core` never needs to
@@ -211,4 +213,18 @@ fn build_cors(state: &AppState) -> CorsLayer {
     };
 
     layer
+}
+
+/// Maps a multipart-parsing failure onto the right `AppError`, preserving
+/// axum's own `MultipartError::status()` distinction (`413` when the body
+/// exceeds `DefaultBodyLimit`, `400`-ish otherwise) instead of collapsing
+/// every multipart error into a generic `422 validation_error`
+/// (`docs/security/security-model.md` §8 documents the oversized-upload
+/// case as `413 payload_too_large`).
+pub(crate) fn multipart_error(err: axum::extract::multipart::MultipartError) -> ApiError {
+    if err.status() == axum::http::StatusCode::PAYLOAD_TOO_LARGE {
+        ApiError(namphar_vc_core::AppError::PayloadTooLarge(err.body_text()))
+    } else {
+        ApiError(namphar_vc_core::AppError::Validation(err.body_text()))
+    }
 }

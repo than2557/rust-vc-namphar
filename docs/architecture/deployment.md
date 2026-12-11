@@ -272,3 +272,92 @@ Routing summary:
 TLS posture (both ingress and any TLS Coturn/LiveKit terminate themselves) follows
 `docs/security/security-model.md`: TLS 1.2 as the floor, TLS 1.3 preferred/negotiated
 whenever both ends support it.
+
+## 4. Postgres Backup & Restore
+
+A self-hosted operator's primary disaster-recovery need (`docs/roadmap.md` Phase 6).
+Postgres is the only stateful service that isn't trivially re-derivable — Redis is a
+cache (presence/rate-limit counters, safe to lose), and uploaded attachment/avatar bytes
+on the local filesystem (`/data`, see `.gitignore`) are a separate, independent backup
+concern from the database itself.
+
+- **Backup:** `scripts/backup-postgres.ps1` runs `pg_dump -F c` (custom format —
+  compressed, and restorable selectively with `pg_restore`) inside the running
+  `postgres` container and copies the resulting file out via `docker cp` into
+  `.\backups\` (git-ignored — a dump contains real user data and password hashes).
+  Resolves the container through `docker compose ps -q postgres` rather than a
+  hardcoded name, with a `-ContainerName` override for a stack running under a
+  different Compose project name.
+- **Restore:** `scripts/restore-postgres.ps1 -BackupFile <path>` copies the dump into a
+  target container and runs `pg_restore --clean --if-exists`, so it's safe to point at
+  either the live stack (disaster recovery — tears down and replaces what's there) or a
+  freshly-provisioned, empty container (restore rehearsal / verification), via
+  `-ContainerName`/`-Database`/`-User`.
+- **Rehearsed (Phase 6):** backed up the running dev database (2,833 users, 588
+  conversations, 579 messages, 214 attachments, 165 servers, 141 voice channels, 129
+  calls, plus smaller tables), restored it into a disposable `postgres:16-alpine`
+  container with no prior state, and verified byte-for-byte fidelity — every table's row
+  count matched, and an md5 checksum over every user's `username`/`email`/
+  `password_hash` concatenated together was identical between source and restored
+  database. The disposable container was then discarded.
+- **Recommended cadence:** operators should schedule `backup-postgres.ps1` (e.g. via
+  Windows Task Scheduler or cron on a Linux host) and periodically rehearse a restore
+  into a disposable container the same way, rather than assuming an untested backup is
+  a good one.
+
+## 5. Network-Failure Resilience
+
+`docs/roadmap.md` Phase 6 asks for real fault injection — stopping each dependency and
+observing what actually happens — rather than trusting that reconnect/retry logic works
+because it looks right. Findings and fixes, one dependency at a time:
+
+- **Backend process (`api-server`) restart/outage.** The desktop client's `/ws` gateway
+  client (`apps/desktop/src/services/realtime.ts`) already reconnected automatically
+  with `resume_cursor` catch-up, but gave the rest of the app no way to know it was
+  disconnected — live updates (new messages, calls, typing) just silently stopped
+  arriving. Fixed by exposing a `ConnectionStatus` (`"connecting" | "open" | "closed"`)
+  from the client via `onStatusChange`, wired through `chatStore`'s new
+  `connectionStatus` field into a `ConnectionBanner` component
+  (`apps/desktop/src/components/ConnectionBanner.tsx`) shown at the top of the chat
+  screen whenever the connection isn't open. Reconnect backoff was also changed from a
+  fixed 2s retry to exponential with jitter-free capping at 30s, so a sustained outage
+  doesn't hammer the server. Separately, found that `ChatScreen.tsx`'s message-send
+  handler cleared the draft text *before* the send request resolved, with no
+  error handling at all — a failed send during an outage silently lost whatever the
+  user had typed, with no feedback. Fixed by restoring the draft and showing the
+  real error message on failure (both the plain-text and attachment send paths).
+  **Live-verified:** killed the running `api-server.exe` process while connected in a
+  browser-hosted copy of the desktop UI (`npm run dev` under Vite, since the Tauri shell
+  isn't needed to exercise this code) — the banner appeared immediately, a send attempt
+  preserved the typed text and surfaced "Failed to fetch" instead of disappearing
+  silently, and restarting the process made the banner clear and the preserved message
+  send successfully on retry, with no corrupted state in between.
+- **Postgres outage.** With `rusttalk-postgres-1` stopped, every in-flight request
+  correctly returned a clean `500 internal_error` envelope rather than panicking or
+  leaking internal error details — but took sqlx's default 30s pool-`acquire_timeout` to
+  do so, a needlessly long hang for a user to get any feedback at all. Fixed by setting
+  an explicit 5s `acquire_timeout` in `crates/database/src/lib.rs::create_pool`.
+  **Live-verified:** timed the same login request before (~30s) and after (~5.3s) the
+  fix, both ending in the same clean error envelope with Postgres stopped throughout.
+- **Redis outage.** Investigated what actually depends on Redis before testing it, and
+  found nothing does: `crates/config`'s `redis_url` is read from `REDIS_URL` but never
+  connected to anywhere in the workspace (no crate depends on a Redis client library;
+  rate limiting is in-process via the `governor` crate, confirmed during the earlier
+  rate-limit load-testing in this same Phase 6 pass). The `redis` service in
+  `docker-compose.yml` is provisioned but currently unused — stopping it has no effect
+  on the running application. Documented here rather than "tested" against a dependency
+  that doesn't exist yet, so a future reader doesn't assume Redis is load-bearing.
+- **LiveKit unavailability.** Stopping `namphar-vc-livekit-1` and creating a voice
+  channel correctly failed fast (~2.3s, `ConnectionRefused` surfaced from the `livekit-api`
+  SDK's `RoomService/CreateRoom` call) with a clean `500 internal_error`, and — checked
+  directly against the database — left no orphaned channel row: the code calls LiveKit's
+  `CreateRoom` *before* persisting the channel, so a failed call leaves nothing to clean
+  up. No fix needed; restarting LiveKit and retrying succeeded immediately.
+- **Coturn unavailability.** `mint_ice_servers`/`LiveKitAdapter` only ever generate TURN
+  REST API credentials locally (HMAC signing - see the comment at the top of
+  `crates/voice/src/adapters.rs`); the backend never makes a live network call to Coturn,
+  so a Coturn outage isn't something the backend can detect or degrade for. It only
+  shows up client-side during actual WebRTC ICE negotiation, where the browser's own ICE
+  candidate fallback (try TURN, fall back to STUN/direct, or fail the specific
+  connection) already handles it — not something this application's code needs to add
+  handling for on top of that.

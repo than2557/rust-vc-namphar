@@ -1,5 +1,5 @@
 use axum::Json;
-use axum::extract::{Path, Query, State};
+use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use namphar_vc_common::Id;
 use namphar_vc_core::AppState;
@@ -10,12 +10,12 @@ use namphar_vc_protocol::rest::notification::{
 };
 
 use crate::error::ApiError;
-use crate::extractors::AuthUser;
+use crate::extractors::{AppJson, AppQuery, AuthUser};
 
 pub async fn list_notifications(
     State(state): State<AppState>,
     user: AuthUser,
-    Query(query): Query<NotificationHistoryQuery>,
+    AppQuery(query): AppQuery<NotificationHistoryQuery>,
 ) -> Result<Json<PagedResponse<NotificationDto>>, ApiError> {
     let page = namphar_vc_notifications::list_notifications(
         &state.pool,
@@ -67,7 +67,7 @@ pub async fn get_preferences(
 pub async fn update_preferences(
     State(state): State<AppState>,
     user: AuthUser,
-    Json(body): Json<UpdateNotificationPreferencesRequest>,
+    AppJson(body): AppJson<UpdateNotificationPreferencesRequest>,
 ) -> Result<Json<NotificationPreferencesDto>, ApiError> {
     let prefs = namphar_vc_notifications::update_preferences(
         &state.pool,

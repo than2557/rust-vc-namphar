@@ -1,6 +1,6 @@
 import { create } from "zustand";
 import * as api from "../services/api";
-import { RealtimeClient } from "../services/realtime";
+import { RealtimeClient, type ConnectionStatus } from "../services/realtime";
 import { useAuthStore } from "./authStore";
 import type {
   AttachmentDto,
@@ -88,6 +88,7 @@ interface ChatState {
   loading: boolean;
   error: string | null;
   realtime: RealtimeClient | null;
+  connectionStatus: ConnectionStatus;
   accessToken: string | null;
   notifications: NotificationDto[];
   unreadNotificationCount: number;
@@ -171,6 +172,7 @@ export const useChatStore = create<ChatState>((set, get) => ({
   loading: false,
   error: null,
   realtime: null,
+  connectionStatus: "closed",
   accessToken: null,
   notifications: [],
   unreadNotificationCount: 0,
@@ -181,13 +183,14 @@ export const useChatStore = create<ChatState>((set, get) => ({
     get().realtime?.disconnect();
     const client = new RealtimeClient(accessToken);
     client.onEvent((envelope) => handleIncomingEnvelope(set, get, envelope));
+    client.onStatusChange((status) => set({ connectionStatus: status }));
     client.connect();
-    set({ realtime: client, accessToken });
+    set({ realtime: client, connectionStatus: client.getStatus(), accessToken });
   },
 
   disconnectRealtime: () => {
     get().realtime?.disconnect();
-    set({ realtime: null, accessToken: null });
+    set({ realtime: null, connectionStatus: "closed", accessToken: null });
   },
 
   loadConversations: async (accessToken) => {

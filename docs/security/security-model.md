@@ -10,11 +10,23 @@ end-to-end encryption).
 - **HTTPS for REST, WSS for WebSocket** — there is no unencrypted HTTP/WS path exposed
   publicly in either deployment mode. Caddy terminates TLS for all externally reachable
   HTTP(S)/WS(S) traffic (see `docs/architecture/deployment.md`).
-- **TLS 1.2 minimum, TLS 1.3 preferred.** Caddy (and, where it terminates TLS directly,
-  Coturn's TURNS listener) is configured to negotiate TLS 1.3 whenever both client and
-  server support it, and to refuse anything below TLS 1.2. This is a floor, not a target
-  — operators are expected to keep Caddy/Coturn versions current rather than pin to the
-  floor indefinitely.
+- **TLS 1.2 minimum, TLS 1.3 preferred, pinned explicitly in config — not left to the
+  software's own default.** `infrastructure/caddy/Caddyfile` sets `tls { protocols
+  tls1.2 tls1.3 }` on the externally reachable site; live-verified against a real Caddy
+  instance (`openssl s_client`): TLS 1.1 is refused with a `protocol_version` alert,
+  TLS 1.2 and TLS 1.3 both complete the handshake. Coturn's TURNS listener
+  (`infrastructure/coturn/turnserver.conf`) sets `tlsv1_1` — live-verified against
+  `coturn/coturn:4.19.2` that every directive in the file is recognized (no "Bad
+  configuration format" warnings). This is coturn 4.19.2's closest available floor to
+  "1.2": its minimum-version flags are an escalating ladder (`tlsv1` → 1.0, `tlsv1_1` →
+  1.1, `no-tlsv1_2` → 1.3) with no rung for "exactly 1.2" — the next one up,
+  `no-tlsv1_2`, would exclude TLS 1.2 entirely, which is stricter than this policy
+  intends (TLS 1.2 clients must still work). TURNS itself only comes up once an
+  operator supplies a real `cert`/`pkey` (not provided in this repo — see the comment
+  in `turnserver.conf`); until then only the plain (non-TLS) TURN listener is active.
+  TLS 1.3 is negotiated automatically by both whenever client and server support it —
+  this is a floor, not a target; operators are expected to keep Caddy/Coturn versions
+  current rather than pin to the floor indefinitely.
 - **DTLS-SRTP for media.** All WebRTC audio — both P2P (1:1) and SFU-relayed (group
   voice) — is encrypted and authenticated via the mandatory WebRTC DTLS-SRTP handshake
   (see `docs/architecture/voice-architecture.md`). Coturn, acting purely as a TURN relay
@@ -67,12 +79,18 @@ end-to-end encryption).
   "previous hash" column; a hit means the token was valid once but has since been
   superseded — i.e. reuse — and the matching session is revoked immediately.
 - **Session revocation.** `user_sessions.revoked_at` provides explicit, queryable
-  revocation independent of expiry — `POST /auth/logout`, `DELETE /devices/{device_id}`,
-  and the reuse-detection path above all revoke by setting this column, and every
-  refresh/WS-auth check consults it (an unexpired-but-revoked token is rejected exactly
-  like an expired one). `POST /auth/logout` accepts an `{"all_devices": bool}` body: when
-  `true`, every active session for the account is revoked (log out everywhere), not just
-  the caller's own.
+  revocation independent of expiry — `POST /auth/logout` and the reuse-detection path
+  above both revoke by setting this column, and every REST request (the `AuthUser`
+  extractor, `services/api-server/src/extractors.rs`) and WS connection (handshake and
+  already-open sockets, `services/api-server/src/routes/ws.rs`) consult it: an
+  unexpired-but-revoked access token is rejected exactly like an expired one, and an
+  already-open WS connection tied to a just-revoked session is force-closed promptly
+  (`namphar_vc_signaling::ConnectionRegistry::disconnect_session`/`disconnect_user`), not
+  left to linger until it naturally expires. `POST /auth/logout` accepts an
+  `{"all_devices": bool}` body: when `true`, every active session for the account is
+  revoked (log out everywhere), not just the caller's own. There is no per-device
+  revocation endpoint today (see `docs/api/rest-api.md`'s Devices section) — only
+  single-session or all-devices.
 
 ### 3.2 Secure local credential storage
 
@@ -137,11 +155,17 @@ limitation, not an oversight.
 ## 6. Input Validation
 
 - All REST request bodies are deserialized into strongly typed Rust structs (`serde`)
-  with explicit validation (length bounds on text fields, format checks on
-  email/username, enum-constrained fields like `conversations.kind` or
-  `calls.status`) performed in `crates/security`'s validation helpers before any domain
-  logic runs — malformed or out-of-bounds input is rejected with `400 validation_error`
-  before it reaches `crates/messaging`/`crates/voice`/etc.
+  with explicit validation (length bounds on text fields — e.g.
+  `namphar_vc_users::MAX_DISPLAY_NAME_LEN`/`MAX_BIO_LEN`, format/non-empty checks on
+  fields like `username`/`email`/message `body`, enum-constrained fields like
+  `conversations.kind` or `calls.status`) — malformed or out-of-bounds input is rejected
+  with `422 validation_error` before it reaches persistence. There is no centralized
+  validation helper crate: each domain crate (`crates/auth`, `crates/users`,
+  `crates/messaging`, etc.) validates its own request shapes inline, next to the business
+  logic it guards, verified in Phase 6's adversarial-input pass (oversized fields,
+  empty/whitespace-only bodies, malformed JSON, and SQL-injection/script-payload strings
+  all rejected or safely stored as inert text — never executed or interpolated, since
+  every query goes through `sqlx`'s compile-time-checked parameterized queries; see §7).
 - WebSocket payloads are validated against the same envelope and per-event-type schemas
   (see `docs/api/websocket-events.md` §5) rather than trusted as opaque JSON.
 
@@ -189,21 +213,29 @@ Message attachments (and avatar uploads) are validated before being persisted or
 
 ## 9. Server-Side Permission Checks
 
-- **No client-asserted role or permission claim is ever trusted.** Every action that
-  depends on a role/permission (editing/deleting another user's message, kicking a voice
-  room participant, changing server settings, assigning roles) is checked server-side
-  against the current `roles`/`role_permissions`/`member_roles` data
-  (`docs/database/erd.md` §5) at request time, inside `crates/security`'s permission-check
-  helpers, called from the relevant domain crate (`messaging`, `voice`, administration
-  logic) before the mutating operation executes.
-- This check happens identically regardless of transport: a REST handler and a
-  WebSocket-frame handler performing the "same" logical action (e.g. deleting a message)
-  both route through the same permission-check helper, so there is exactly one place
-  that decision is implemented, not one per transport.
+- **No client-asserted role or permission claim is ever trusted.** There is no generic
+  `roles`/`role_permissions`/`member_roles` RBAC engine — that was explicitly deferred
+  (`docs/roadmap.md` Phase 4's note) since nothing in this app needs more than a small,
+  fixed set of ownership/membership distinctions per domain. Instead, every mutating
+  action checks the specific relationship it actually depends on, inline in the handler
+  or the domain crate function it calls, against current database state at request time:
+  message edit/delete checks authorship (`crates/messaging`), conversation member
+  add/remove checks the caller's own `owner`/`admin` role on that conversation
+  (`crates/messaging`), voice-channel create/delete/kick checks `servers.owner_id`
+  (`crates/voice`), and so on. A Phase 6 authorization-coverage audit (see
+  `docs/roadmap.md` Phase 6) went through every mutating REST route and WS event handler
+  against this model and found the checks correctly applied throughout; the one real gap
+  it surfaced was unrelated to authorization itself — session revocation not being
+  consulted by the token-verification path, §3.1 above — and has been fixed.
+- This is re-implemented per transport, not shared through one helper: a REST handler and
+  a WebSocket-frame handler performing the "same" logical action (e.g. the WS
+  `voice.channel.member_updated` event vs. the REST voice endpoints) each re-check
+  against live data independently. Functionally equivalent, but worth knowing if you're
+  looking for a single choke point to audit — there isn't one; audit each domain crate.
 - JWT access tokens deliberately carry identity claims only (not permission claims) for
-  exactly this reason (§3.1) — a permission check always consults live database state,
-  so a permission revoked mid-session takes effect on the very next action, not only
-  after the holder's token happens to expire.
+  this reason — a check always consults live database state, so a membership/ownership
+  change mid-session takes effect on the very next action, not only after the holder's
+  token happens to expire.
 
 ## 10. Secret Management
 
@@ -229,6 +261,14 @@ Message attachments (and avatar uploads) are validated before being persisted or
   dedicated secrets manager/vault product by the hosting operator; the application layer
   is agnostic to this because it only ever reads resolved environment variables through
   `crates/config`, regardless of what injected them.
+- **Verified against git history, not just the current tree** (Phase 6): `git log
+  --all --diff-filter=A -- .env` confirms `.env` has never been committed at any point
+  in this repository's history, and a full-history scan with `gitleaks` found no real
+  secret. It did flag 5 matches in `docs/api/rest-api.md` (the example `access_token`/
+  `refresh_token` values in the auth endpoint docs) — these are truncated,
+  obviously-illustrative placeholders (`"eyJhbGciOiJFZDI1NTE5In0..."`, cut off with a
+  literal `...`), not a real token, confirmed and kept non-JWT-shaped going forward to
+  stop tripping entropy-based scanners on a false positive.
 
 ## 11. Explicitly Out of Scope: End-to-End Encryption
 
@@ -281,3 +321,29 @@ existing, vetted primitives and protocols (e.g. standard AEAD ciphers, establish
 key-exchange/ratchet constructions) rather than inventing new cryptographic schemes —
 this is a standing architectural constraint, consistent with the "no silently replaced
 locked decisions" posture in `docs/architecture/decisions.md`.
+
+## 13. Dependency Audit
+
+Phase 6 runs `cargo audit` (Rust workspace, via the RustSec advisory database) and
+`npm audit` (`apps/desktop`, the frontend) and resolves or explicitly accepts every
+finding — this section is that record, to be re-checked each time the audit is re-run
+rather than left to silently go stale.
+
+- **Frontend (`npm audit`):** 0 vulnerabilities across 275 dependencies (prod + dev +
+  optional + peer). Nothing to accept.
+- **Backend (`cargo audit`):** at last run, 3 actual vulnerabilities (not just
+  maintenance warnings), all in `serde_json` 1.0.154 (RUSTSEC-2026-0649, -0650,
+  -0659) — resolved by `cargo update -p serde_json` (→ 1.0.157). Also found and fixed:
+  `ecdsa`, `serde`, `serde_core`, and `serde_derive` were pinned to yanked versions in
+  `Cargo.lock` (publisher-pulled releases, not necessarily vulnerable, but not meant to
+  be depended on) — resolved by `cargo update` for each.
+- **Accepted (unmaintained, no fix available):**
+  - `chrono` 0.4.45 (RUSTSEC-2026-0543) — transitive via `livekit-api`/`pbjson-types`
+    (the LiveKit Rust SDK), not a direct dependency this project can swap out
+    unilaterally.
+  - `zbus_names`/`zvariant`/`zvariant_derive` (RUSTSEC-2026-0371/-0370/-0372) —
+    transitive via `zbus` ← `keyring`'s Linux secret-service backend ← `tauri-plugin-
+    notification`/`tauri-plugin-single-instance`. Linux-only D-Bus integration code;
+    inert on the Windows/macOS builds this project currently targets. All four are
+    "unmaintained" advisories, not known vulnerabilities — accepted until the upstream
+    Tauri plugins move off `zbus` or a maintained fork appears.

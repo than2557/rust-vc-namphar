@@ -5,25 +5,41 @@
 # supply your own certificate via `tls`.
 
 namphar-vc.example.com {
-    encode gzip
+	encode gzip
 
-    # REST API
-    handle /api/* {
-        reverse_proxy api-server:8080
-    }
+	# Pin the TLS version floor/ceiling explicitly (`docs/security/security-model.md`
+	# §1) rather than relying on Caddy's current default — this is what Phase 6's
+	# TLS-configuration-verification pass checks for, since an unpinned default can
+	# silently change across Caddy versions. Automatic HTTPS (cert issuance/renewal
+	# via Let's Encrypt) is untouched; this only constrains the negotiated protocol.
+	tls {
+		protocols tls1.2 tls1.3
+	}
 
-    # Authenticated WebSocket connection (messaging, presence, signaling)
-    handle /ws* {
-        reverse_proxy api-server:8080
-    }
+	# Defense in depth against an oversized body being fully buffered/proxied before
+	# the backend's own per-route caps (`MAX_ATTACHMENT_SIZE_BYTES` = 25 MiB is the
+	# largest) ever see it (`docs/security/security-model.md` §8).
+	request_body {
+		max_size 26MB
+	}
 
-    # LiveKit SFU (group voice signaling over WebSocket + HTTP)
-    handle /livekit/* {
-        uri strip_prefix /livekit
-        reverse_proxy livekit:7880
-    }
+	# REST API
+	handle /api/* {
+		reverse_proxy api-server:8080
+	}
 
-    handle {
-        respond "Namphar VC server" 200
-    }
+	# Authenticated WebSocket connection (messaging, presence, signaling)
+	handle /ws* {
+		reverse_proxy api-server:8080
+	}
+
+	# LiveKit SFU (group voice signaling over WebSocket + HTTP)
+	handle /livekit/* {
+		uri strip_prefix /livekit
+		reverse_proxy livekit:7880
+	}
+
+	handle {
+		respond "Namphar VC server" 200
+	}
 }

@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { Avatar } from "../../components/Avatar";
+import { ConnectionBanner } from "../../components/ConnectionBanner";
 import { CallOverlay } from "../call/CallOverlay";
 import { ChannelSidebar } from "../voice/ChannelSidebar";
 import { ServerRail, type RailView } from "../voice/ServerRail";
@@ -37,6 +38,7 @@ export function ChatScreen() {
   );
   const typingByConversation = useChatStore((s) => s.typingByConversation);
   const error = useChatStore((s) => s.error);
+  const connectionStatus = useChatStore((s) => s.connectionStatus);
 
   const connectRealtime = useChatStore((s) => s.connectRealtime);
   const disconnectRealtime = useChatStore((s) => s.disconnectRealtime);
@@ -94,6 +96,7 @@ export function ChatScreen() {
   const [addMemberUsername, setAddMemberUsername] = useState("");
   const [memberError, setMemberError] = useState<string | null>(null);
   const [attachError, setAttachError] = useState<string | null>(null);
+  const [sendError, setSendError] = useState<string | null>(null);
   const typingTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const [showSearch, setShowSearch] = useState(false);
@@ -163,8 +166,17 @@ export function ChatScreen() {
     if (!accessToken || !activeConversationId || !draft.trim()) return;
     const body = draft;
     setDraft("");
+    setSendError(null);
     sendTyping(activeConversationId, false);
-    await sendMessage(accessToken, activeConversationId, body);
+    try {
+      await sendMessage(accessToken, activeConversationId, body);
+    } catch (err) {
+      // Restore the draft rather than losing what the user typed — a
+      // backend blip/restart (docs/roadmap.md Phase 6's network-failure
+      // testing) must not silently eat a message.
+      setDraft(body);
+      setSendError(err instanceof Error ? err.message : "Could not send message");
+    }
   }
 
   async function handleAttachFile(file: File) {
@@ -173,10 +185,20 @@ export function ChatScreen() {
     const body = draft.trim() || file.name;
     setDraft("");
     sendTyping(activeConversationId, false);
+    let message: MessageDto;
     try {
-      const message = await sendMessage(accessToken, activeConversationId, body);
+      message = await sendMessage(accessToken, activeConversationId, body);
+    } catch (err) {
+      // Nothing was sent yet — restore the draft rather than losing it.
+      setDraft(body);
+      setAttachError(err instanceof Error ? err.message : "Could not send message");
+      return;
+    }
+    try {
       await uploadAttachment(accessToken, activeConversationId, message.id, file);
     } catch (err) {
+      // The message itself already sent; only the attachment failed. Don't
+      // restore the draft here — re-sending it would duplicate the message.
       setAttachError(err instanceof Error ? err.message : "Could not attach file");
     }
   }
@@ -372,7 +394,9 @@ export function ChatScreen() {
   }
 
   return (
-    <div className="flex h-screen bg-neutral-950 text-neutral-100">
+    <div className="flex h-screen flex-col bg-neutral-950 text-neutral-100">
+      <ConnectionBanner status={connectionStatus} />
+      <div className="flex min-h-0 flex-1">
       <CallOverlay />
       <VoiceStatusBar />
       <ServerRail
@@ -892,9 +916,9 @@ export function ChatScreen() {
                   void removeReaction(accessToken, activeConversation.id, messageId, emoji);
               }}
             />
-            {attachError && (
+            {(sendError ?? attachError) && (
               <p className="border-t border-neutral-800 px-3 pt-2 text-xs text-red-400">
-                {attachError}
+                {sendError ?? attachError}
               </p>
             )}
             <form
@@ -940,6 +964,7 @@ export function ChatScreen() {
           </div>
         )}
       </main>
+      </div>
     </div>
   );
 }

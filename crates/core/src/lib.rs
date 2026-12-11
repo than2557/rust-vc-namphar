@@ -22,6 +22,13 @@ pub enum AppError {
     Forbidden,
     #[error("invalid request: {0}")]
     Validation(String),
+    /// The request body/query string couldn't even be parsed into the
+    /// expected shape (invalid JSON syntax, wrong `Content-Type`, etc.) —
+    /// distinct from `Validation`, which is for a well-formed request that
+    /// fails a semantic check (`docs/api/rest-api.md`'s error-code table:
+    /// `400 malformed_request` vs `422 validation_error`).
+    #[error("malformed request: {0}")]
+    BadRequest(String),
     /// A well-formed request that is semantically invalid, with a stable
     /// machine-readable code distinct from `Validation`'s fixed
     /// `"validation_error"` code (e.g. `"already_in_call"` —

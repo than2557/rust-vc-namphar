@@ -135,6 +135,7 @@ pub async fn login(
 
 pub async fn refresh(
     pool: &PgPool,
+    connections: &namphar_vc_signaling::ConnectionRegistry,
     jwt_keys: &JwtKeys,
     access_ttl: Duration,
     refresh_ttl: Duration,
@@ -160,6 +161,7 @@ pub async fn refresh(
                     "refresh token reuse detected, revoking session"
                 );
                 sessions.revoke(reused.id).await?;
+                notify_and_disconnect_session(connections, reused.user_id, reused.id).await;
             }
             return Err(AppError::Unauthorized);
         }
@@ -192,9 +194,13 @@ pub async fn refresh(
 
 /// `all_devices` revokes every active session for `user_id` (log out
 /// everywhere, `docs/security/security-model.md` §5) instead of just the
-/// caller's own `session_id`.
+/// caller's own `session_id`. Either way, also force-closes any already-open
+/// WS connection(s) tied to what was just revoked — a revoked session's
+/// socket must drop promptly, not linger until its access token naturally
+/// expires (`docs/security/security-model.md` §3.1).
 pub async fn logout(
     pool: &PgPool,
+    connections: &namphar_vc_signaling::ConnectionRegistry,
     user_id: namphar_vc_common::Id,
     session_id: namphar_vc_common::Id,
     all_devices: bool,
@@ -202,10 +208,41 @@ pub async fn logout(
     let sessions = SessionRepository::new(pool);
     if all_devices {
         sessions.revoke_all_for_user(user_id).await?;
+        let notice = namphar_vc_protocol::ws::Envelope::new(
+            namphar_vc_protocol::ws::EventType::ConnectionError,
+            None,
+            serde_json::json!({
+                "code": "session_revoked",
+                "message": "logged out on all devices",
+            }),
+        );
+        connections.send_to_user(user_id, notice).await;
+        connections.disconnect_user(user_id).await;
     } else {
         sessions.revoke(session_id).await?;
+        notify_and_disconnect_session(connections, user_id, session_id).await;
     }
     Ok(())
+}
+
+/// Sends a courtesy "why you're being disconnected" frame, then forces the
+/// socket closed — shared by the explicit single-session logout path and the
+/// refresh-token reuse-detection path above, which revoke the same way.
+async fn notify_and_disconnect_session(
+    connections: &namphar_vc_signaling::ConnectionRegistry,
+    user_id: namphar_vc_common::Id,
+    session_id: namphar_vc_common::Id,
+) {
+    let notice = namphar_vc_protocol::ws::Envelope::new(
+        namphar_vc_protocol::ws::EventType::ConnectionError,
+        None,
+        serde_json::json!({
+            "code": "session_revoked",
+            "message": "this session has been revoked; please log in again",
+        }),
+    );
+    connections.send_to_user(user_id, notice).await;
+    connections.disconnect_session(user_id, session_id).await;
 }
 
 pub async fn current_user(

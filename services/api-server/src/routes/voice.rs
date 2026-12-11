@@ -18,12 +18,12 @@ use namphar_vc_voice::{ChannelMembershipChange, SfuAdapter};
 use serde_json::json;
 
 use crate::error::ApiError;
-use crate::extractors::AuthUser;
+use crate::extractors::{AppJson, AuthUser};
 
 pub async fn place_call(
     State(state): State<AppState>,
     user: AuthUser,
-    Json(body): Json<CreateCallRequest>,
+    AppJson(body): AppJson<CreateCallRequest>,
 ) -> Result<Json<CallDto>, ApiError> {
     state
         .rate_limiters
@@ -170,7 +170,7 @@ pub async fn list_servers(
 pub async fn create_server(
     State(state): State<AppState>,
     user: AuthUser,
-    Json(body): Json<CreateServerRequest>,
+    AppJson(body): AppJson<CreateServerRequest>,
 ) -> Result<(StatusCode, Json<ServerDto>), ApiError> {
     let server = namphar_vc_voice::create_server(&state.pool, user.user_id, &body.name).await?;
     Ok((StatusCode::CREATED, Json(server)))
@@ -199,7 +199,7 @@ pub async fn create_channel(
     State(sfu): State<Arc<dyn SfuAdapter>>,
     user: AuthUser,
     Path(server_id): Path<Id>,
-    Json(body): Json<CreateChannelRequest>,
+    AppJson(body): AppJson<CreateChannelRequest>,
 ) -> Result<(StatusCode, Json<ChannelCreatedDto>), ApiError> {
     let channel = namphar_vc_voice::create_channel(
         &state.pool,
@@ -331,7 +331,7 @@ pub async fn kick_participant(
     State(sfu): State<Arc<dyn SfuAdapter>>,
     user: AuthUser,
     Path(channel_id): Path<Id>,
-    Json(body): Json<KickParticipantRequest>,
+    AppJson(body): AppJson<KickParticipantRequest>,
 ) -> Result<StatusCode, ApiError> {
     let change = namphar_vc_voice::kick_participant(
         &state.pool,

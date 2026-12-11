@@ -9,7 +9,7 @@ use namphar_vc_protocol::rest::user::UserDto;
 use time::Duration;
 
 use crate::error::ApiError;
-use crate::extractors::AuthUser;
+use crate::extractors::{AppJson, AuthUser};
 
 fn client_ip(headers: &HeaderMap) -> Option<String> {
     headers
@@ -28,7 +28,7 @@ fn user_agent(headers: &HeaderMap) -> Option<String> {
 pub async fn register(
     State(state): State<AppState>,
     headers: HeaderMap,
-    Json(body): Json<RegisterRequest>,
+    AppJson(body): AppJson<RegisterRequest>,
 ) -> Result<Json<UserDto>, ApiError> {
     if let Some(ip) = client_ip(&headers) {
         state
@@ -44,7 +44,7 @@ pub async fn register(
 pub async fn login(
     State(state): State<AppState>,
     headers: HeaderMap,
-    Json(body): Json<LoginRequest>,
+    AppJson(body): AppJson<LoginRequest>,
 ) -> Result<Json<AuthResponse>, ApiError> {
     if let Some(ip) = client_ip(&headers) {
         state
@@ -74,10 +74,11 @@ pub async fn login(
 
 pub async fn refresh(
     State(state): State<AppState>,
-    Json(body): Json<RefreshRequest>,
+    AppJson(body): AppJson<RefreshRequest>,
 ) -> Result<Json<AuthResponse>, ApiError> {
     let response = namphar_vc_auth::refresh(
         &state.pool,
+        &state.connections,
         &state.jwt_keys,
         Duration::seconds(state.config.access_token_ttl_seconds),
         Duration::seconds(state.config.refresh_token_ttl_seconds),
@@ -90,9 +91,16 @@ pub async fn refresh(
 pub async fn logout(
     State(state): State<AppState>,
     user: AuthUser,
-    Json(body): Json<LogoutRequest>,
+    AppJson(body): AppJson<LogoutRequest>,
 ) -> Result<StatusCode, ApiError> {
-    namphar_vc_auth::logout(&state.pool, user.user_id, user.session_id, body.all_devices).await?;
+    namphar_vc_auth::logout(
+        &state.pool,
+        &state.connections,
+        user.user_id,
+        user.session_id,
+        body.all_devices,
+    )
+    .await?;
     Ok(StatusCode::NO_CONTENT)
 }
 

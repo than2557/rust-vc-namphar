@@ -79,7 +79,34 @@ async fn handle_socket(socket: WebSocket, state: AppState, query: WsConnectQuery
     };
     let user_id = claims.sub;
 
-    let (connection_id, mut outbound_rx) = state.connections.register(user_id).await;
+    // Same revocation check as the REST `AuthUser` extractor
+    // (`services/api-server/src/extractors.rs`): a signature-valid,
+    // unexpired JWT alone doesn't reflect a logout/reuse-detection revoke
+    // (`docs/security/security-model.md` §3.1) — a revoked session must not
+    // be able to open a *new* WS connection, even if its access token has
+    // not yet naturally expired.
+    let session_active = namphar_vc_database::repositories::SessionRepository::new(&state.pool)
+        .is_active(claims.sid)
+        .await
+        .unwrap_or(false);
+    if !session_active {
+        let error = Envelope::new(
+            EventType::ConnectionError,
+            None,
+            json!({
+                "code": "session_revoked",
+                "message": "this session has been revoked; please log in again",
+            }),
+        );
+        let _ = send_envelope(&mut sink, &error).await;
+        let _ = sink.close().await;
+        return;
+    }
+
+    let registered = state.connections.register(user_id, claims.sid).await;
+    let connection_id = registered.connection_id;
+    let mut outbound_rx = registered.receiver;
+    let shutdown = registered.shutdown;
 
     let established = Envelope::new(
         EventType::ConnectionEstablished,
@@ -108,15 +135,25 @@ async fn handle_socket(socket: WebSocket, state: AppState, query: WsConnectQuery
     });
 
     loop {
-        match tokio::time::timeout(READ_IDLE_TIMEOUT, stream.next()).await {
-            Ok(Some(Ok(Message::Text(text)))) => {
-                if let Ok(envelope) = serde_json::from_str::<Envelope>(text.as_str()) {
-                    handle_inbound(&state, user_id, envelope).await;
+        tokio::select! {
+            // Raced alongside the read below so a revoked session's socket
+            // closes promptly regardless of whether the client is otherwise
+            // idle or chatty (`disconnect_session`/`disconnect_user`,
+            // `docs/security/security-model.md` §3.1) — not just on its next
+            // read timeout.
+            _ = shutdown.notified() => break,
+            result = tokio::time::timeout(READ_IDLE_TIMEOUT, stream.next()) => {
+                match result {
+                    Ok(Some(Ok(Message::Text(text)))) => {
+                        if let Ok(envelope) = serde_json::from_str::<Envelope>(text.as_str()) {
+                            handle_inbound(&state, user_id, envelope).await;
+                        }
+                    }
+                    Ok(Some(Ok(Message::Close(_)))) | Ok(None) => break,
+                    Ok(Some(Ok(_))) => {}
+                    Ok(Some(Err(_))) | Err(_) => break,
                 }
             }
-            Ok(Some(Ok(Message::Close(_)))) | Ok(None) => break,
-            Ok(Some(Ok(_))) => {}
-            Ok(Some(Err(_))) | Err(_) => break,
         }
     }
 

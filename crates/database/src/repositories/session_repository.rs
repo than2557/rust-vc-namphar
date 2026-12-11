@@ -92,6 +92,25 @@ impl<'a> SessionRepository<'a> {
         .await
     }
 
+    /// Whether `id` is a session that is neither revoked nor expired — the
+    /// check every authenticated request (REST or WS) must pass, since a
+    /// cryptographically valid, unexpired access token alone doesn't reflect
+    /// revocation (`docs/security/security-model.md` §3.1): the JWT is
+    /// stateless and knows nothing of a logout/reuse-detection revoke that
+    /// happened after it was issued.
+    pub async fn is_active(&self, id: Id) -> Result<bool, sqlx::Error> {
+        let row = sqlx::query!(
+            r#"SELECT EXISTS(
+                SELECT 1 FROM user_sessions
+                WHERE id = $1 AND revoked_at IS NULL AND expires_at > now()
+            ) AS "exists!""#,
+            id,
+        )
+        .fetch_one(self.pool)
+        .await?;
+        Ok(row.exists)
+    }
+
     pub async fn find_by_id(&self, id: Id) -> Result<Option<UserSession>, sqlx::Error> {
         sqlx::query_as!(
             UserSession,

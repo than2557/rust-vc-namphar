@@ -40,13 +40,13 @@ throughout:
 
 | HTTP status | `code` examples | Meaning |
 |---|---|---|
-| 400 | `validation_error`, `malformed_request` | Request body/params failed validation |
-| 401 | `unauthenticated`, `invalid_credentials`, `token_expired` | Missing/invalid/expired credentials |
-| 403 | `forbidden`, `insufficient_permissions` | Authenticated, but not allowed to perform this action |
+| 400 | `malformed_request` | Request body/query string couldn't be parsed at all (invalid JSON syntax, wrong type for a field, missing a required query param) |
+| 401 | `unauthorized` | Missing, invalid, expired, or revoked credentials — deliberately not distinguished further (e.g. "wrong password" vs. "no such user"), to avoid leaking account existence/token state to an attacker |
+| 403 | `forbidden` | Authenticated, but not allowed to perform this action |
 | 404 | `not_found` | Resource does not exist or caller cannot see it |
-| 409 | `conflict`, `already_exists` | State conflict (e.g. duplicate username) |
+| 409 | `conflict` | State conflict (e.g. duplicate username) |
 | 413 | `payload_too_large` | Upload/body exceeds configured limit |
-| 422 | `unprocessable_entity` | Well-formed but semantically invalid (e.g. room already full) |
+| 422 | `validation_error`, or a specific stable code like `already_in_call`/`channel_full` | Well-formed but semantically invalid — either a generic field-level check (`validation_error`) or a named domain rule |
 | 429 | `rate_limited` | Rate limit exceeded (see `docs/security/security-model.md`); the response carries a `Retry-After` header, in seconds |
 | 500 | `internal_error` | Unexpected server error |
 
@@ -116,8 +116,8 @@ Request:
 Response `200 OK`:
 ```json
 {
-  "access_token": "eyJhbGciOiJFZDI1NTE5In0...",
-  "refresh_token": "eyJhbGciOiJFZDI1NTE5In0...",
+  "access_token": "<opaque-access-or-refresh-token>",
+  "refresh_token": "<opaque-access-or-refresh-token>",
   "expires_in": 900,
   "user": { "id": "018f1e3a-...", "username": "ferris" },
   "device_id": "018f1e3b-aa11-7c22-9d3e-112233445566"
@@ -139,14 +139,14 @@ issued on every use).
 
 Request:
 ```json
-{ "refresh_token": "eyJhbGciOiJFZDI1NTE5In0..." }
+{ "refresh_token": "<opaque-access-or-refresh-token>" }
 ```
 
 Response `200 OK`:
 ```json
 {
-  "access_token": "eyJhbGciOiJFZDI1NTE5In0...",
-  "refresh_token": "eyJhbGciOiJFZDI1NTE5In0...",
+  "access_token": "<opaque-access-or-refresh-token>",
+  "refresh_token": "<opaque-access-or-refresh-token>",
   "expires_in": 900
 }
 ```
@@ -287,44 +287,14 @@ Errors: `404 not_found` (no user matches).
 
 ## Devices
 
-### `GET /devices`
-
-List devices (and thus active-session-capable endpoints) registered to the caller.
-
-Response `200 OK`:
-```json
-{
-  "data": [
-    {
-      "id": "018f1e3b-aa11-7c22-9d3e-112233445566",
-      "device_name": "ferris-laptop",
-      "platform": "windows",
-      "last_seen_at": "2026-03-14T08:20:00Z",
-      "created_at": "2026-01-02T10:00:00Z"
-    }
-  ]
-}
-```
-
-### `POST /devices`
-
-Register a new device (typically called automatically by the desktop client on first
-launch on a machine, ahead of or alongside login).
-
-Request:
-```json
-{ "device_name": "ferris-desktop-linux", "platform": "linux" }
-```
-
-Response `201 Created`: the created device object.
-
-### `DELETE /devices/{device_id}`
-
-Remove a device and revoke any sessions bound to it (remote "sign out this device").
-
-Response `204 No Content`.
-
-Errors: `403 forbidden` (device belongs to another user), `404 not_found`.
+There is no dedicated device-management REST surface (no `GET/POST/DELETE /devices`
+today — a prior version of this doc described one, but it was never built). A `devices`
+row is still created/updated automatically as a side effect of `POST /auth/login` when
+the request includes `device_name` (see Authentication above), purely to label a
+session's `user_sessions.device_id` for context; there is no endpoint to list a caller's
+devices or to remotely sign out one specific device by id. The closest equivalent today
+is `POST /auth/logout` with `all_devices: true`, which revokes every session for the
+account rather than targeting a single device.
 
 ---
 

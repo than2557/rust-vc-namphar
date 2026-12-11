@@ -5,7 +5,7 @@
 use std::sync::Arc;
 
 use axum::Json;
-use axum::extract::{Multipart, Path, Query, State};
+use axum::extract::{Multipart, Path, State};
 use axum::http::header;
 use axum::response::IntoResponse;
 use namphar_vc_common::Id;
@@ -17,12 +17,13 @@ use namphar_vc_protocol::rest::user::{
 use namphar_vc_users::AvatarStorage;
 
 use crate::error::ApiError;
-use crate::extractors::AuthUser;
+use crate::extractors::{AppJson, AppQuery, AuthUser};
+use crate::routes::multipart_error;
 
 pub async fn lookup_user(
     State(state): State<AppState>,
     _user: AuthUser,
-    Query(query): Query<UserLookupQuery>,
+    AppQuery(query): AppQuery<UserLookupQuery>,
 ) -> Result<Json<PublicUserDto>, ApiError> {
     let user = UserRepository::new(&state.pool)
         .find_by_username_or_email(query.username.trim())
@@ -53,7 +54,7 @@ pub async fn get_current_user(
 pub async fn update_current_user(
     State(state): State<AppState>,
     user: AuthUser,
-    Json(body): Json<UpdateCurrentUserRequest>,
+    AppJson(body): AppJson<UpdateCurrentUserRequest>,
 ) -> Result<Json<UserDto>, ApiError> {
     let dto = namphar_vc_users::update_current_user(&state.pool, user.user_id, body).await?;
     Ok(Json(dto))
@@ -81,19 +82,9 @@ pub async fn upload_avatar(
 ) -> Result<Json<UserDto>, ApiError> {
     let mut bytes: Option<Vec<u8>> = None;
 
-    while let Some(field) = multipart
-        .next_field()
-        .await
-        .map_err(|_| ApiError(AppError::Validation("invalid multipart body".into())))?
-    {
+    while let Some(field) = multipart.next_field().await.map_err(multipart_error)? {
         if field.name() == Some("file") {
-            bytes = Some(
-                field
-                    .bytes()
-                    .await
-                    .map_err(|_| ApiError(AppError::Validation("invalid multipart body".into())))?
-                    .to_vec(),
-            );
+            bytes = Some(field.bytes().await.map_err(multipart_error)?.to_vec());
         }
     }
 
