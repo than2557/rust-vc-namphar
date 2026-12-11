@@ -37,6 +37,22 @@ jobs:
     steps:
       - uses: actions/checkout@v5
 
+      # `cargo fmt/clippy/test --workspace` below compiles every workspace
+      # crate, including the Tauri desktop app (apps/desktop/src-tauri) -
+      # without these, cargo can't even compile it on Linux (gdk-sys needs
+      # gdk-3.0.pc from libgtk-3-dev, pulled in transitively by
+      # libwebkit2gtk-4.1-dev).
+      - name: Install Linux GUI toolkit dev headers
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            libwebkit2gtk-4.1-dev \
+            libayatana-appindicator3-dev \
+            librsvg2-dev \
+            libdbus-1-dev \
+            libssl-dev \
+            build-essential
+
       - name: Install Rust
         uses: dtolnay/rust-toolchain@stable
         with:
