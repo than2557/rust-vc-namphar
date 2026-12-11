@@ -5,7 +5,14 @@ export interface UserDto {
   username: string;
   email: string;
   display_name: string;
+  avatar_url: string | null;
+  bio: string | null;
   created_at: string;
+}
+
+export interface UpdateCurrentUserRequest {
+  display_name?: string;
+  bio?: string;
 }
 
 export interface AuthResponse {

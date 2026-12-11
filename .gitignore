@@ -7,9 +7,13 @@ dist
 .DS_Store
 Thumbs.db
 
-# Local message-attachment storage (ATTACHMENTS_DIR default) - uploaded file
-# bytes, never source
+# Local message-attachment and avatar storage (ATTACHMENTS_DIR/AVATARS_DIR
+# defaults) - uploaded file bytes, never source
 /data
+
+# Postgres backups produced by scripts/backup-postgres.ps1 - contains real
+# user data and password hashes, never committed
+/backups
 
 # Tauri build output
 apps/desktop/src-tauri/target

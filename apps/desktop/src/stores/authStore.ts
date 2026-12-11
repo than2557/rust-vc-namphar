@@ -1,7 +1,7 @@
 import { create } from "zustand";
 import * as api from "../services/api";
 import { clearRefreshToken, loadRefreshToken, saveRefreshToken } from "../services/secureStorage";
-import type { RegisterRequest, UserDto } from "../types/auth";
+import type { RegisterRequest, UpdateCurrentUserRequest, UserDto } from "../types/auth";
 
 type Status = "bootstrapping" | "authenticated" | "unauthenticated";
 
@@ -13,8 +13,10 @@ interface AuthState {
   bootstrap: () => Promise<void>;
   login: (usernameOrEmail: string, password: string) => Promise<void>;
   register: (data: RegisterRequest) => Promise<void>;
-  logout: () => Promise<void>;
+  logout: (allDevices?: boolean) => Promise<void>;
   clearError: () => void;
+  updateProfile: (update: UpdateCurrentUserRequest) => Promise<void>;
+  uploadAvatar: (file: File) => Promise<void>;
 }
 
 function detectPlatform(): string {
@@ -76,15 +78,29 @@ export const useAuthStore = create<AuthState>((set, get) => ({
     }
   },
 
-  logout: async () => {
+  logout: async (allDevices = false) => {
     const { accessToken } = get();
     try {
       if (accessToken) {
-        await api.logout(accessToken);
+        await api.logout(accessToken, allDevices);
       }
     } finally {
       await clearRefreshToken();
       set({ status: "unauthenticated", user: null, accessToken: null });
     }
+  },
+
+  updateProfile: async (update) => {
+    const { accessToken } = get();
+    if (!accessToken) return;
+    const user = await api.updateCurrentUser(accessToken, update);
+    set({ user });
+  },
+
+  uploadAvatar: async (file) => {
+    const { accessToken } = get();
+    if (!accessToken) return;
+    const user = await api.uploadAvatar(accessToken, file);
+    set({ user });
   },
 }));

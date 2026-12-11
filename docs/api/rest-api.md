@@ -40,14 +40,14 @@ throughout:
 
 | HTTP status | `code` examples | Meaning |
 |---|---|---|
-| 400 | `validation_error`, `malformed_request` | Request body/params failed validation |
-| 401 | `unauthenticated`, `invalid_credentials`, `token_expired` | Missing/invalid/expired credentials |
-| 403 | `forbidden`, `insufficient_permissions` | Authenticated, but not allowed to perform this action |
+| 400 | `malformed_request` | Request body/query string couldn't be parsed at all (invalid JSON syntax, wrong type for a field, missing a required query param) |
+| 401 | `unauthorized` | Missing, invalid, expired, or revoked credentials — deliberately not distinguished further (e.g. "wrong password" vs. "no such user"), to avoid leaking account existence/token state to an attacker |
+| 403 | `forbidden` | Authenticated, but not allowed to perform this action |
 | 404 | `not_found` | Resource does not exist or caller cannot see it |
-| 409 | `conflict`, `already_exists` | State conflict (e.g. duplicate username) |
+| 409 | `conflict` | State conflict (e.g. duplicate username) |
 | 413 | `payload_too_large` | Upload/body exceeds configured limit |
-| 422 | `unprocessable_entity` | Well-formed but semantically invalid (e.g. room already full) |
-| 429 | `rate_limited` | Rate limit exceeded (see `docs/security/security-model.md`) |
+| 422 | `validation_error`, or a specific stable code like `already_in_call`/`channel_full` | Well-formed but semantically invalid — either a generic field-level check (`validation_error`) or a named domain rule |
+| 429 | `rate_limited` | Rate limit exceeded (see `docs/security/security-model.md`); the response carries a `Retry-After` header, in seconds |
 | 500 | `internal_error` | Unexpected server error |
 
 ### Pagination
@@ -98,7 +98,7 @@ Response `201 Created`:
 ```
 
 Errors: `409 already_exists` (username/email taken), `400 validation_error` (weak
-password, invalid email format).
+password, invalid email format), `429 rate_limited` (per-IP).
 
 ### `POST /auth/login`
 
@@ -116,8 +116,8 @@ Request:
 Response `200 OK`:
 ```json
 {
-  "access_token": "eyJhbGciOiJFZDI1NTE5In0...",
-  "refresh_token": "eyJhbGciOiJFZDI1NTE5In0...",
+  "access_token": "<opaque-access-or-refresh-token>",
+  "refresh_token": "<opaque-access-or-refresh-token>",
   "expires_in": 900,
   "user": { "id": "018f1e3a-...", "username": "ferris" },
   "device_id": "018f1e3b-aa11-7c22-9d3e-112233445566"
@@ -139,14 +139,14 @@ issued on every use).
 
 Request:
 ```json
-{ "refresh_token": "eyJhbGciOiJFZDI1NTE5In0..." }
+{ "refresh_token": "<opaque-access-or-refresh-token>" }
 ```
 
 Response `200 OK`:
 ```json
 {
-  "access_token": "eyJhbGciOiJFZDI1NTE5In0...",
-  "refresh_token": "eyJhbGciOiJFZDI1NTE5In0...",
+  "access_token": "<opaque-access-or-refresh-token>",
+  "refresh_token": "<opaque-access-or-refresh-token>",
   "expires_in": 900
 }
 ```
@@ -196,15 +196,22 @@ Response `200 OK`:
   "username": "ferris",
   "email": "ferris@example.com",
   "display_name": "Ferris",
-  "avatar_url": "https://chat.example.com/files/avatars/018f1e3a.png",
+  "avatar_url": "/avatars/018f1e3a-7c2e-7b56-8e2a-5a6b6a0a0b11.png",
   "bio": "Crab enthusiast.",
   "created_at": "2026-01-02T10:00:00Z"
 }
 ```
 
+`avatar_url` is relative to the API base the client already has configured (this app
+never hardcodes a public hostname, `crates/config`'s doc comment) — resolve it against
+the same base as every other request, not as a standalone absolute URL. `avatar_url`/
+`bio` are `null` until the caller has set them at least once (no `user_profiles` row is
+created at registration).
+
 ### `PATCH /users/me`
 
-Partial update of the caller's own profile.
+Partial update of the caller's own profile. A field absent from the request body is
+left untouched; `bio: ""` clears it.
 
 Request:
 ```json
@@ -213,11 +220,41 @@ Request:
 
 Response `200 OK`: updated user object (same shape as `GET /users/me`).
 
-Errors: `400 validation_error` (e.g. display name too long).
+Errors: `422 validation_error` (empty/overlong display name, or an overlong bio).
+
+### `POST /users/me/avatar`
+
+Upload an avatar image. Request: `multipart/form-data` with a single `file` field.
+Capped at 5 MiB (`namphar_vc_users::MAX_AVATAR_SIZE_BYTES`), enforced both by a
+per-route body limit and again at the application layer. The actual file bytes are
+sniffed (magic number, via the `infer` crate) against an image-only allow-list — never
+the client-supplied `Content-Type` header or filename extension
+(`docs/security/security-model.md` §8). Allowed types: `image/png`, `image/jpeg`,
+`image/gif`, `image/webp` — a stricter list than message attachments, since an avatar
+isn't a general attachment.
+
+Response `200 OK`: updated user object (same shape as `GET /users/me`), with the new
+`avatar_url` set.
+
+Errors: `413 payload_too_large`, `422 validation_error` (unrecognized or disallowed
+file type).
+
+### `GET /avatars/{file_name}`
+
+Serves previously-uploaded avatar bytes (the path embedded in `avatar_url`). Any
+authenticated user may fetch any (non-deleted) user's avatar — it's a public-facing
+profile picture, not conversation-scoped like a message attachment, so there's no
+membership check beyond "is logged in". `file_name` is always a server-generated name,
+never derived from client input.
+
+Response `200 OK`: the raw image bytes, `Content-Type` set to the sniffed MIME type,
+`Content-Disposition: inline`.
+
+Errors: `404 not_found` (no such file).
 
 ### `GET /users/{user_id}`
 
-Public profile lookup for another user.
+Public profile lookup for another user. Deliberately excludes `email`.
 
 Response `200 OK`:
 ```json
@@ -225,70 +262,39 @@ Response `200 OK`:
   "id": "018f1e3d-...",
   "username": "gopher",
   "display_name": "Gopher",
-  "avatar_url": "https://chat.example.com/files/avatars/018f1e3d.png"
+  "avatar_url": "/avatars/018f1e3d-....png"
 }
 ```
 
 Errors: `404 not_found` (unknown or soft-deleted user).
 
-### `GET /users/search`
+### `GET /users/lookup`
+
+Exact username-or-email lookup, scoped to exactly what the "start a new direct
+conversation" UI flow needs — same response shape as `GET /users/{user_id}` above. Not
+yet implemented: the fuzzy `GET /users/search?q=...&limit=...` endpoint this section
+previously described (returning a ranked list of partial matches); only this
+exact-match stand-in exists today.
 
 Query:
 ```
-GET /users/search?q=fer&limit=20
+GET /users/lookup?username=ferris
 ```
 
-Response `200 OK`:
-```json
-{
-  "data": [
-    { "id": "018f1e3a-...", "username": "ferris", "display_name": "Ferris" }
-  ]
-}
-```
+Errors: `404 not_found` (no user matches).
 
 ---
 
 ## Devices
 
-### `GET /devices`
-
-List devices (and thus active-session-capable endpoints) registered to the caller.
-
-Response `200 OK`:
-```json
-{
-  "data": [
-    {
-      "id": "018f1e3b-aa11-7c22-9d3e-112233445566",
-      "device_name": "ferris-laptop",
-      "platform": "windows",
-      "last_seen_at": "2026-03-14T08:20:00Z",
-      "created_at": "2026-01-02T10:00:00Z"
-    }
-  ]
-}
-```
-
-### `POST /devices`
-
-Register a new device (typically called automatically by the desktop client on first
-launch on a machine, ahead of or alongside login).
-
-Request:
-```json
-{ "device_name": "ferris-desktop-linux", "platform": "linux" }
-```
-
-Response `201 Created`: the created device object.
-
-### `DELETE /devices/{device_id}`
-
-Remove a device and revoke any sessions bound to it (remote "sign out this device").
-
-Response `204 No Content`.
-
-Errors: `403 forbidden` (device belongs to another user), `404 not_found`.
+There is no dedicated device-management REST surface (no `GET/POST/DELETE /devices`
+today — a prior version of this doc described one, but it was never built). A `devices`
+row is still created/updated automatically as a side effect of `POST /auth/login` when
+the request includes `device_name` (see Authentication above), purely to label a
+session's `user_sessions.device_id` for context; there is no endpoint to list a caller's
+devices or to remotely sign out one specific device by id. The closest equivalent today
+is `POST /auth/logout` with `all_devices: true`, which revokes every session for the
+account rather than targeting a single device.
 
 ---
 
@@ -479,7 +485,7 @@ Request:
 Response `201 Created`: created message object (same shape as in the list above).
 
 Errors: `403 forbidden` (not a member / conversation is read-only for this role),
-`422 validation_error` (empty body).
+`422 validation_error` (empty body), `429 rate_limited` (per-account send rate).
 
 ### `PATCH /messages/{message_id}`
 
@@ -736,7 +742,7 @@ Response `201 Created`:
 ```
 
 Errors: `422 unprocessable_entity` (`code: "already_in_call"` if either party is already
-on an active call).
+on an active call), `429 rate_limited` (per-account call-initiation rate).
 
 ### `POST /voice/calls/{call_id}/accept`
 
@@ -901,7 +907,8 @@ Response `200 OK`:
 }
 ```
 
-Errors: `403 forbidden`, `422 unprocessable_entity` (`code: "channel_full"`).
+Errors: `403 forbidden`, `422 unprocessable_entity` (`code: "channel_full"`),
+`429 rate_limited` (per-account token-mint rate).
 
 ### `POST /voice/channels/{channel_id}/kick`
 

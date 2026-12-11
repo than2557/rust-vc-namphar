@@ -1,7 +1,6 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "Namphar VC",
-  "version": "0.1.0",
   "identifier": "com.namphar-vc.desktop",
   "build": {
     "beforeDevCommand": "npm run dev",
@@ -27,11 +26,20 @@
   "bundle": {
     "active": true,
     "targets": ["msi", "nsis", "appimage", "deb"],
+    "createUpdaterArtifacts": true,
     "icon": [
       "icons/32x32.png",
       "icons/128x128.png",
       "icons/128x128@2x.png",
       "icons/icon.ico"
     ]
+  },
+  "plugins": {
+    "updater": {
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDU2Mzg0MkY3MUQ3OEU5RTYKUldUbTZYZ2Q5MEk0VmthTDNDRnMzSEhzK21aRE5jUkFMUytqc0hEamNaTkkwVTk2Zy9sSUlqTGEK",
+      "endpoints": [
+        "https://github.com/than2557/rust-vc-namphar/releases/latest/download/latest.json"
+      ]
+    }
   }
 }

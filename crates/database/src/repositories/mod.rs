@@ -5,6 +5,7 @@ pub mod message_repository;
 pub mod notification_repository;
 pub mod server_repository;
 pub mod session_repository;
+pub mod user_profile_repository;
 pub mod user_repository;
 pub mod voice_channel_repository;
 
@@ -15,5 +16,6 @@ pub use message_repository::MessageRepository;
 pub use notification_repository::NotificationRepository;
 pub use server_repository::ServerRepository;
 pub use session_repository::SessionRepository;
+pub use user_profile_repository::UserProfileRepository;
 pub use user_repository::UserRepository;
 pub use voice_channel_repository::VoiceChannelRepository;

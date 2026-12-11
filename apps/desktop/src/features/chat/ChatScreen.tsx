@@ -1,4 +1,6 @@
 import { useEffect, useRef, useState } from "react";
+import { Avatar } from "../../components/Avatar";
+import { ConnectionBanner } from "../../components/ConnectionBanner";
 import { CallOverlay } from "../call/CallOverlay";
 import { ChannelSidebar } from "../voice/ChannelSidebar";
 import { ServerRail, type RailView } from "../voice/ServerRail";
@@ -25,6 +27,8 @@ export function ChatScreen() {
   const user = useAuthStore((s) => s.user);
   const accessToken = useAuthStore((s) => s.accessToken);
   const logout = useAuthStore((s) => s.logout);
+  const updateProfile = useAuthStore((s) => s.updateProfile);
+  const uploadAvatar = useAuthStore((s) => s.uploadAvatar);
 
   const conversations = useChatStore((s) => s.conversations);
   const activeConversationId = useChatStore((s) => s.activeConversationId);
@@ -34,6 +38,7 @@ export function ChatScreen() {
   );
   const typingByConversation = useChatStore((s) => s.typingByConversation);
   const error = useChatStore((s) => s.error);
+  const connectionStatus = useChatStore((s) => s.connectionStatus);
 
   const connectRealtime = useChatStore((s) => s.connectRealtime);
   const disconnectRealtime = useChatStore((s) => s.disconnectRealtime);
@@ -91,6 +96,7 @@ export function ChatScreen() {
   const [addMemberUsername, setAddMemberUsername] = useState("");
   const [memberError, setMemberError] = useState<string | null>(null);
   const [attachError, setAttachError] = useState<string | null>(null);
+  const [sendError, setSendError] = useState<string | null>(null);
   const typingTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const [showSearch, setShowSearch] = useState(false);
@@ -99,6 +105,12 @@ export function ChatScreen() {
   const [searchLoading, setSearchLoading] = useState(false);
   const [searchError, setSearchError] = useState<string | null>(null);
   const [showNotifications, setShowNotifications] = useState(false);
+  const [showProfile, setShowProfile] = useState(false);
+  const [profileDisplayName, setProfileDisplayName] = useState("");
+  const [profileBio, setProfileBio] = useState("");
+  const [profileError, setProfileError] = useState<string | null>(null);
+  const [profileSaving, setProfileSaving] = useState(false);
+  const avatarInputRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
     if (!accessToken) return;
@@ -154,8 +166,17 @@ export function ChatScreen() {
     if (!accessToken || !activeConversationId || !draft.trim()) return;
     const body = draft;
     setDraft("");
+    setSendError(null);
     sendTyping(activeConversationId, false);
-    await sendMessage(accessToken, activeConversationId, body);
+    try {
+      await sendMessage(accessToken, activeConversationId, body);
+    } catch (err) {
+      // Restore the draft rather than losing what the user typed — a
+      // backend blip/restart (docs/roadmap.md Phase 6's network-failure
+      // testing) must not silently eat a message.
+      setDraft(body);
+      setSendError(err instanceof Error ? err.message : "Could not send message");
+    }
   }
 
   async function handleAttachFile(file: File) {
@@ -164,10 +185,20 @@ export function ChatScreen() {
     const body = draft.trim() || file.name;
     setDraft("");
     sendTyping(activeConversationId, false);
+    let message: MessageDto;
     try {
-      const message = await sendMessage(accessToken, activeConversationId, body);
+      message = await sendMessage(accessToken, activeConversationId, body);
+    } catch (err) {
+      // Nothing was sent yet — restore the draft rather than losing it.
+      setDraft(body);
+      setAttachError(err instanceof Error ? err.message : "Could not send message");
+      return;
+    }
+    try {
       await uploadAttachment(accessToken, activeConversationId, message.id, file);
     } catch (err) {
+      // The message itself already sent; only the attachment failed. Don't
+      // restore the draft here — re-sending it would duplicate the message.
       setAttachError(err instanceof Error ? err.message : "Could not attach file");
     }
   }
@@ -291,6 +322,41 @@ export function ChatScreen() {
     }
   }
 
+  function handleToggleProfile() {
+    const next = !showProfile;
+    setShowProfile(next);
+    setProfileError(null);
+    if (next) {
+      setProfileDisplayName(user?.display_name ?? "");
+      setProfileBio(user?.bio ?? "");
+    }
+  }
+
+  async function handleSaveProfile(e: React.FormEvent) {
+    e.preventDefault();
+    setProfileError(null);
+    setProfileSaving(true);
+    try {
+      await updateProfile({ display_name: profileDisplayName.trim(), bio: profileBio });
+    } catch (err) {
+      setProfileError(err instanceof Error ? err.message : "Could not update profile");
+    } finally {
+      setProfileSaving(false);
+    }
+  }
+
+  async function handleAvatarSelected(e: React.ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0];
+    e.target.value = "";
+    if (!file) return;
+    setProfileError(null);
+    try {
+      await uploadAvatar(file);
+    } catch (err) {
+      setProfileError(err instanceof Error ? err.message : "Could not upload avatar");
+    }
+  }
+
   async function handleToggleMembers() {
     if (!accessToken || !activeConversationId) return;
     const next = !showMembers;
@@ -328,7 +394,9 @@ export function ChatScreen() {
   }
 
   return (
-    <div className="flex h-screen bg-neutral-950 text-neutral-100">
+    <div className="flex h-full flex-col bg-neutral-950 text-neutral-100">
+      <ConnectionBanner status={connectionStatus} />
+      <div className="flex min-h-0 flex-1">
       <CallOverlay />
       <VoiceStatusBar />
       <ServerRail
@@ -338,10 +406,24 @@ export function ChatScreen() {
       />
       <aside className="flex w-72 flex-col border-r border-neutral-800">
         <div className="flex items-center justify-between border-b border-neutral-800 px-4 py-3">
-          <div>
-            <p className="text-sm font-semibold">{user?.display_name}</p>
-            <p className="text-xs text-neutral-500">@{user?.username}</p>
-          </div>
+          <button
+            onClick={handleToggleProfile}
+            className="flex items-center gap-2 text-left"
+            title="Edit profile"
+          >
+            {accessToken && (
+              <Avatar
+                avatarUrl={user?.avatar_url ?? null}
+                displayName={user?.display_name ?? "?"}
+                accessToken={accessToken}
+                size={32}
+              />
+            )}
+            <span>
+              <p className="text-sm font-semibold">{user?.display_name}</p>
+              <p className="text-xs text-neutral-500">@{user?.username}</p>
+            </span>
+          </button>
           <div className="flex items-center gap-2">
             <button
               onClick={() => void handleToggleNotifications()}
@@ -360,6 +442,13 @@ export function ChatScreen() {
               className="rounded-md border border-neutral-700 px-2 py-1 text-xs hover:bg-neutral-900"
             >
               Log out
+            </button>
+            <button
+              onClick={() => void logout(true)}
+              title="Revoke every session on every device"
+              className="rounded-md border border-neutral-700 px-2 py-1 text-xs hover:bg-neutral-900"
+            >
+              Log out everywhere
             </button>
           </div>
         </div>
@@ -498,7 +587,67 @@ export function ChatScreen() {
             </div>
 
             <div className="flex-1 overflow-y-auto">
-              {showNotifications ? (
+              {showProfile ? (
+                <div className="flex flex-col gap-3 px-4 py-3">
+                  <div className="flex items-center justify-between text-xs text-neutral-500">
+                    <span>Your profile</span>
+                    <button onClick={() => setShowProfile(false)} className="underline">
+                      Back to conversations
+                    </button>
+                  </div>
+                  <div className="flex items-center gap-3">
+                    {accessToken && (
+                      <Avatar
+                        avatarUrl={user?.avatar_url ?? null}
+                        displayName={user?.display_name ?? "?"}
+                        accessToken={accessToken}
+                        size={56}
+                      />
+                    )}
+                    <input
+                      ref={avatarInputRef}
+                      type="file"
+                      accept="image/png,image/jpeg,image/gif,image/webp"
+                      className="hidden"
+                      onChange={(e) => void handleAvatarSelected(e)}
+                    />
+                    <button
+                      type="button"
+                      onClick={() => avatarInputRef.current?.click()}
+                      className="rounded-md border border-neutral-700 px-2 py-1 text-xs hover:bg-neutral-900"
+                    >
+                      Change avatar
+                    </button>
+                  </div>
+                  <form onSubmit={(e) => void handleSaveProfile(e)} className="flex flex-col gap-2">
+                    <label className="flex flex-col gap-1 text-xs text-neutral-400">
+                      Display name
+                      <input
+                        value={profileDisplayName}
+                        onChange={(e) => setProfileDisplayName(e.target.value)}
+                        className="rounded-md border border-neutral-700 bg-neutral-900 px-2 py-1 text-sm text-neutral-100"
+                      />
+                    </label>
+                    <label className="flex flex-col gap-1 text-xs text-neutral-400">
+                      Bio
+                      <textarea
+                        value={profileBio}
+                        onChange={(e) => setProfileBio(e.target.value)}
+                        rows={3}
+                        className="rounded-md border border-neutral-700 bg-neutral-900 px-2 py-1 text-sm text-neutral-100"
+                      />
+                    </label>
+                    {profileError && <p className="text-xs text-red-400">{profileError}</p>}
+                    <button
+                      type="submit"
+                      disabled={profileSaving || !profileDisplayName.trim()}
+                      className="rounded-md bg-indigo-600 px-2 py-1 text-xs font-medium hover:bg-indigo-500 disabled:opacity-50"
+                    >
+                      {profileSaving ? "Saving…" : "Save profile"}
+                    </button>
+                  </form>
+                </div>
+              ) : showNotifications ? (
                 <>
                   <div className="flex items-center justify-between px-4 py-2 text-xs text-neutral-500">
                     <span>Notifications</span>
@@ -767,9 +916,9 @@ export function ChatScreen() {
                   void removeReaction(accessToken, activeConversation.id, messageId, emoji);
               }}
             />
-            {attachError && (
+            {(sendError ?? attachError) && (
               <p className="border-t border-neutral-800 px-3 pt-2 text-xs text-red-400">
-                {attachError}
+                {sendError ?? attachError}
               </p>
             )}
             <form
@@ -815,6 +964,7 @@ export function ChatScreen() {
           </div>
         )}
       </main>
+      </div>
     </div>
   );
 }

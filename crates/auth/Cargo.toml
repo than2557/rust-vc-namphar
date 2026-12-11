@@ -9,7 +9,9 @@ namphar-vc-core = { version = "0.1.0", path = "../core" }
 namphar-vc-database = { version = "0.1.0", path = "../database" }
 namphar-vc-protocol = { version = "0.1.0", path = "../protocol" }
 namphar-vc-security = { version = "0.1.0", path = "../security" }
+namphar-vc-signaling = { version = "0.1.0", path = "../signaling" }
 serde = { version = "1.0.229", features = ["derive"] }
+serde_json = "1.0.154"
 sqlx = { version = "0.9.1", default-features = false, features = ["postgres", "runtime-tokio", "tls-rustls", "uuid", "time"] }
 thiserror = "2.0.21"
 time = { version = "0.3.55", features = ["serde"] }

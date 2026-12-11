@@ -76,4 +76,26 @@ impl<'a> UserRepository<'a> {
         .fetch_optional(self.pool)
         .await
     }
+
+    /// `None` when `id` doesn't exist or is soft-deleted (`PATCH /users/me`
+    /// treats this as `404`, same as a vanished-mid-request row would be).
+    pub async fn update_display_name(
+        &self,
+        id: Id,
+        display_name: &str,
+    ) -> Result<Option<User>, sqlx::Error> {
+        sqlx::query_as!(
+            User,
+            r#"
+            UPDATE users SET display_name = $2, updated_at = now()
+            WHERE id = $1 AND deleted_at IS NULL
+            RETURNING id, username, email, password_hash, display_name, is_active,
+                      created_at, updated_at, deleted_at
+            "#,
+            id,
+            display_name,
+        )
+        .fetch_optional(self.pool)
+        .await
+    }
 }

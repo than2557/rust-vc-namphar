@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
 use axum::Json;
-use axum::extract::{Multipart, Path, Query, State};
+use axum::extract::{Multipart, Path, State};
 use axum::http::{StatusCode, header};
 use axum::response::IntoResponse;
 use namphar_vc_common::Id;
@@ -20,7 +20,8 @@ use namphar_vc_protocol::ws::{Envelope, EventType};
 use serde_json::json;
 
 use crate::error::ApiError;
-use crate::extractors::AuthUser;
+use crate::extractors::{AppJson, AppQuery, AuthUser};
+use crate::routes::multipart_error;
 
 pub async fn list_conversations(
     State(state): State<AppState>,
@@ -33,7 +34,7 @@ pub async fn list_conversations(
 pub async fn create_conversation(
     State(state): State<AppState>,
     user: AuthUser,
-    Json(body): Json<CreateConversationRequest>,
+    AppJson(body): AppJson<CreateConversationRequest>,
 ) -> Result<(StatusCode, Json<ConversationDto>), ApiError> {
     match body.kind.as_str() {
         "direct" => {
@@ -100,7 +101,7 @@ pub async fn add_member(
     State(state): State<AppState>,
     user: AuthUser,
     Path(conversation_id): Path<Id>,
-    Json(body): Json<AddConversationMemberRequest>,
+    AppJson(body): AppJson<AddConversationMemberRequest>,
 ) -> Result<(StatusCode, Json<ConversationMembershipDto>), ApiError> {
     let (membership, recipients) =
         namphar_vc_messaging::add_member(&state.pool, conversation_id, user.user_id, body.user_id)
@@ -154,7 +155,7 @@ pub async fn list_messages(
     State(state): State<AppState>,
     user: AuthUser,
     Path(conversation_id): Path<Id>,
-    Query(query): Query<MessageHistoryQuery>,
+    AppQuery(query): AppQuery<MessageHistoryQuery>,
 ) -> Result<Json<PagedResponse<MessageDto>>, ApiError> {
     let page = namphar_vc_messaging::list_messages(
         &state.pool,
@@ -173,7 +174,7 @@ pub async fn list_messages(
 pub async fn search_messages(
     State(state): State<AppState>,
     user: AuthUser,
-    Query(query): Query<MessageSearchQuery>,
+    AppQuery(query): AppQuery<MessageSearchQuery>,
 ) -> Result<Json<DataResponse<MessageDto>>, ApiError> {
     let data =
         namphar_vc_messaging::search_messages(&state.pool, user.user_id, &query.q, query.limit)
@@ -185,8 +186,14 @@ pub async fn send_message(
     State(state): State<AppState>,
     user: AuthUser,
     Path(conversation_id): Path<Id>,
-    Json(body): Json<CreateMessageRequest>,
+    AppJson(body): AppJson<CreateMessageRequest>,
 ) -> Result<(StatusCode, Json<MessageDto>), ApiError> {
+    state
+        .rate_limiters
+        .message_send_per_account
+        .check(&user.user_id.to_string())
+        .map_err(namphar_vc_core::AppError::RateLimited)?;
+
     let (message, recipients) =
         namphar_vc_messaging::send_message(&state.pool, conversation_id, user.user_id, &body.body)
             .await?;
@@ -292,7 +299,7 @@ pub async fn edit_message(
     State(state): State<AppState>,
     user: AuthUser,
     Path(message_id): Path<Id>,
-    Json(body): Json<EditMessageRequest>,
+    AppJson(body): AppJson<EditMessageRequest>,
 ) -> Result<Json<MessageDto>, ApiError> {
     let (message, recipients) =
         namphar_vc_messaging::edit_message(&state.pool, message_id, user.user_id, &body.body)
@@ -332,7 +339,7 @@ pub async fn add_reaction(
     State(state): State<AppState>,
     user: AuthUser,
     Path(message_id): Path<Id>,
-    Json(body): Json<AddReactionRequest>,
+    AppJson(body): AppJson<AddReactionRequest>,
 ) -> Result<(StatusCode, Json<ReactionCountDto>), ApiError> {
     let (outcome, recipients) =
         namphar_vc_messaging::add_reaction(&state.pool, message_id, user.user_id, &body.emoji)
@@ -405,20 +412,10 @@ pub async fn add_attachment(
     let mut file_name: Option<String> = None;
     let mut bytes: Option<Vec<u8>> = None;
 
-    while let Some(field) = multipart
-        .next_field()
-        .await
-        .map_err(|_| ApiError(AppError::Validation("invalid multipart body".into())))?
-    {
+    while let Some(field) = multipart.next_field().await.map_err(multipart_error)? {
         if field.name() == Some("file") {
             file_name = field.file_name().map(str::to_string);
-            bytes = Some(
-                field
-                    .bytes()
-                    .await
-                    .map_err(|_| ApiError(AppError::Validation("invalid multipart body".into())))?
-                    .to_vec(),
-            );
+            bytes = Some(field.bytes().await.map_err(multipart_error)?.to_vec());
         }
     }
 

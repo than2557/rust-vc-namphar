@@ -12,6 +12,7 @@ members = [
     "crates/protocol",
     "crates/security",
     "crates/common",
+    "crates/users",
     "services/api-server",
     "apps/desktop/src-tauri",
 ]

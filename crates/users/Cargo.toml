@@ -1,0 +1,15 @@
+[package]
+name = "namphar-vc-users"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+async-trait = "0.1.92"
+infer = "0.22.0"
+namphar-vc-common = { version = "0.1.0", path = "../common" }
+namphar-vc-core = { version = "0.1.0", path = "../core" }
+namphar-vc-database = { version = "0.1.0", path = "../database" }
+namphar-vc-protocol = { version = "0.1.0", path = "../protocol" }
+sqlx = { version = "0.9.1", default-features = false, features = ["postgres", "runtime-tokio", "tls-rustls", "uuid", "time"] }
+time = { version = "0.3.55", features = ["serde"] }
+tokio = { version = "1.54.1", features = ["full"] }
