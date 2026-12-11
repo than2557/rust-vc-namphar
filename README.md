@@ -5,11 +5,12 @@ for Windows and Linux, inspired by Discord, Element and Telegram. The desktop
 client is built with Tauri 2 + React/TypeScript; the backend is a Rust/Axum
 modular monolith backed by PostgreSQL.
 
-See [`docs/roadmap.md`](docs/roadmap.md) for the full phased plan and
+See [`docs/roadmap.md`](docs/roadmap.md) for the full phased plan,
 [`docs/architecture/overview.md`](docs/architecture/overview.md) for the
-system design. This repository is at **Foundation v0.1.0**: Phase 0
-(project scaffolding) and Phase 1 (infrastructure + authentication) are
-implemented; later phases are intentionally stubbed (see below).
+system design, and [`docs/releases.md`](docs/releases.md) for how to install
+and update the desktop client. Phases 0-7 are implemented, bringing the
+desktop client through a production release pipeline (signed installers,
+auto-update, server onboarding).
 
 ## Status
 
@@ -17,9 +18,12 @@ implemented; later phases are intentionally stubbed (see below).
 |---|---|
 | Monorepo / Cargo workspace / Tauri + React scaffold | Done |
 | PostgreSQL schema (all domains) + reversible migrations | Done |
-| Auth: register, login, refresh (rotating), logout, `/me` | Done, tested against a live database |
+| Auth: register, login, refresh (rotating), logout, `/me`, all-devices logout | Done, tested against a live database |
 | Desktop login/register UI, secure refresh-token storage | Done |
-| Real-time messaging, P2P voice, group voice (LiveKit) | Not yet implemented (Phases 2-4) |
+| Real-time messaging, P2P voice, group voice (LiveKit) | Done (Phases 2-4) |
+| Full messaging features: edits/tombstones, reactions, attachments, search, notifications, profiles | Done (Phase 5) |
+| Security hardening: rate limiting, input validation, TLS/dependency/secret verification, backup/restore | Done (Phase 6) |
+| Desktop production release: signed MSI/NSIS/AppImage/DEB installers, auto-update, server onboarding, release CI | Done (Phase 7) — see [`docs/releases.md`](docs/releases.md) |
 | Docker Compose deployment (Postgres, Redis, LiveKit, Coturn, Caddy, API) | Config written; full-stack `docker compose up` not yet exercised end-to-end |
 
 ## Repository layout

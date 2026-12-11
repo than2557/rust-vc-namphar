@@ -1,0 +1,131 @@
+name: Release
+
+# docs/roadmap.md Phase 7: build, test, and produce release artifacts for
+# every locked installer format (MSI, NSIS, AppImage, DEB) on tag/release,
+# rather than relying on manual local builds. Push a `vX.Y.Z` tag (after
+# bumping the workspace Cargo.toml version and running
+# scripts/sync-version.ps1 - see docs/releases.md) to run this.
+
+on:
+  push:
+    tags:
+      - "v*.*.*"
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  test:
+    name: Test
+    runs-on: ubuntu-22.04
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: rusttalk
+          POSTGRES_PASSWORD: rusttalk
+          POSTGRES_DB: rusttalk
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+    env:
+      DATABASE_URL: postgres://rusttalk:rusttalk@localhost:5432/rusttalk
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Run migrations
+        run: |
+          cargo install sqlx-cli --no-default-features --features postgres,rustls --locked
+          sqlx migrate run --source migrations
+
+      - run: cargo fmt --all --check
+      - run: cargo clippy --workspace --all-targets -- -D warnings
+      - run: cargo test --workspace
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: apps/desktop/package-lock.json
+
+      - working-directory: apps/desktop
+        run: npm ci
+
+      - working-directory: apps/desktop
+        run: npm run typecheck
+
+      - working-directory: apps/desktop
+        run: npm run lint
+
+      - working-directory: apps/desktop
+        run: npm run build
+
+  build:
+    name: Build installers (${{ matrix.platform }})
+    needs: test
+    permissions:
+      contents: write
+    strategy:
+      fail-fast: false
+      matrix:
+        platform: [windows-latest, ubuntu-22.04]
+    runs-on: ${{ matrix.platform }}
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Install Linux bundler dependencies
+        if: matrix.platform == 'ubuntu-22.04'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            libwebkit2gtk-4.1-dev \
+            libayatana-appindicator3-dev \
+            librsvg2-dev \
+            libdbus-1-dev \
+            libssl-dev \
+            patchelf \
+            xdg-utils \
+            build-essential
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: ${{ matrix.platform }}
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: apps/desktop/package-lock.json
+
+      - working-directory: apps/desktop
+        run: npm ci
+
+      # Bundles whichever of tauri.conf.json's bundle.targets
+      # (msi, nsis, appimage, deb) apply to this runner's OS, signs the
+      # updater artifacts, and attaches them plus a latest.json manifest to
+      # the GitHub Release for this tag (created as a draft for review).
+      - uses: tauri-apps/tauri-action@v1
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        with:
+          projectPath: apps/desktop
+          tagName: ${{ github.ref_name }}
+          releaseName: "Namphar VC ${{ github.ref_name }}"
+          releaseBody: "See docs/releases.md for install/update instructions."
+          releaseDraft: true

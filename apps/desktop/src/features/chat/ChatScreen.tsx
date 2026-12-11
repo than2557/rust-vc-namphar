@@ -394,7 +394,7 @@ export function ChatScreen() {
   }
 
   return (
-    <div className="flex h-screen flex-col bg-neutral-950 text-neutral-100">
+    <div className="flex h-full flex-col bg-neutral-950 text-neutral-100">
       <ConnectionBanner status={connectionStatus} />
       <div className="flex min-h-0 flex-1">
       <CallOverlay />

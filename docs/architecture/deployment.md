@@ -145,12 +145,16 @@ simply pointed at a different API/WS/LiveKit base URL.
   routing, in this phase. (A future per-tenant custom-domain feature is not precluded by
   this design but is not part of the locked spec.)
 - **Server onboarding screen.** Because the desktop client is not compiled against a
-  fixed backend URL, first run (or "add a server" from the client's UI) presents an
-  onboarding screen where the user supplies (or scans/pastes an invite link encoding) the
-  target deployment's base URL — this is how the same client binary works against both
-  someone's self-hosted Mode A instance and a Mode B hosted deployment. The client
-  persists this configuration locally (per configured "server" the user has added) and
-  never assumes a single baked-in backend.
+  fixed backend URL, first run (or "Connect to a different one" from the login screen)
+  presents an onboarding screen where the user types the target deployment's address —
+  this is how the same client binary works against both someone's self-hosted Mode A
+  instance and a Mode B hosted deployment. The client health-checks the address before
+  committing to it, then persists the resulting API base URL locally (one active server
+  per install, not a saved multi-server list) and never assumes a single baked-in
+  backend. See [`docs/releases.md`](../releases.md#server-onboarding-self-hosting-operators)
+  for the operator-facing walkthrough and
+  [`ServerOnboardingScreen.tsx`](../../apps/desktop/src/features/onboarding/ServerOnboardingScreen.tsx)
+  for the implementation.
 
 ### 2.3 Example Mode B topology (conceptual)
 
@@ -202,10 +206,12 @@ flowchart TB
 - Backend: every outbound reference to its own public address (used, e.g., in generated
   links or CORS allow-lists) is read from `PUBLIC_API_BASE_URL`/`PUBLIC_WS_URL` config,
   never a literal.
-- Frontend: the Vite build does not bake a backend origin into the bundle. The desktop
-  shell's "server" configuration (local, per-user, per-added-deployment) supplies the
-  origin at runtime, which the frontend reads via a Tauri command / local config store,
-  not an environment variable baked in at build time.
+- Frontend: the production Vite build does not bake a backend origin into the bundle —
+  `apps/desktop/.env.development`'s convenience default is only loaded by `vite`'s dev
+  mode, never by `vite build`. The server onboarding screen supplies the origin at
+  runtime instead, persisted in the webview's local storage
+  (`apps/desktop/src/services/serverConfig.ts`), not an environment variable baked in at
+  build time.
 - This is what makes a single built desktop installer (Phase 7 of the roadmap) usable
   against any Mode A self-hosted instance or any Mode B hosted tenant without a rebuild.
 
