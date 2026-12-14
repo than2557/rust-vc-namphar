@@ -4,6 +4,7 @@ import * as api from "../services/api";
 import { useChatStore } from "./chatStore";
 import type { WsEnvelope } from "../types/messaging";
 import type {
+  ServerDeletedPayload,
   ServerDto,
   VoiceChannelCreatedPayload,
   VoiceChannelDeletedPayload,
@@ -34,6 +35,7 @@ interface ServerState {
     name: string,
   ) => Promise<void>;
   deleteChannel: (accessToken: string, channelId: string) => Promise<void>;
+  deleteServer: (accessToken: string, serverId: string) => Promise<void>;
   joinVoiceChannel: (accessToken: string, channelId: string) => Promise<void>;
   leaveVoiceChannel: (accessToken: string) => Promise<void>;
   toggleMute: () => void;
@@ -169,6 +171,26 @@ export const useServerStore = create<ServerState>((set, get) => ({
         next[serverId] = channels.filter((c) => c.id !== channelId);
       }
       return { channelsByServer: next };
+    });
+  },
+
+  deleteServer: async (accessToken, serverId) => {
+    const channels = get().channelsByServer[serverId] ?? [];
+    if (channels.some((c) => c.id === get().activeChannelId)) {
+      await get().leaveVoiceChannel(accessToken);
+    }
+    await api.deleteServer(accessToken, serverId);
+    set((state) => {
+      const next: Record<string, VoiceChannelDto[]> = {};
+      for (const [sid, cs] of Object.entries(state.channelsByServer)) {
+        if (sid !== serverId) next[sid] = cs;
+      }
+      return {
+        servers: state.servers.filter((s) => s.id !== serverId),
+        channelsByServer: next,
+        activeServerId:
+          state.activeServerId === serverId ? null : state.activeServerId,
+      };
     });
   },
 
@@ -333,6 +355,24 @@ export const useServerStore = create<ServerState>((set, get) => ({
               ...state.channelsByServer,
               [payload.server_id]: existing.filter((c) => c.id !== channelId),
             },
+          };
+        });
+        break;
+      }
+      case "server.deleted": {
+        const payload = envelope.payload as ServerDeletedPayload;
+        set((state) => {
+          const next: Record<string, VoiceChannelDto[]> = {};
+          for (const [sid, cs] of Object.entries(state.channelsByServer)) {
+            if (sid !== payload.server_id) next[sid] = cs;
+          }
+          return {
+            servers: state.servers.filter((s) => s.id !== payload.server_id),
+            channelsByServer: next,
+            activeServerId:
+              state.activeServerId === payload.server_id
+                ? null
+                : state.activeServerId,
           };
         });
         break;

@@ -8,7 +8,9 @@
 //! cargo test -p namphar-vc-database --test repositories
 //! ```
 
-use namphar_vc_database::repositories::{DeviceRepository, SessionRepository, UserRepository};
+use namphar_vc_database::repositories::{
+    DeviceRepository, ServerRepository, SessionRepository, UserRepository, VoiceChannelRepository,
+};
 use time::{Duration, OffsetDateTime};
 
 async fn pool() -> sqlx::PgPool {
@@ -204,5 +206,70 @@ async fn session_lifecycle_create_rotate_revoke() {
     assert!(
         after_revoke.is_none(),
         "revoked session must not be returned as active"
+    );
+}
+
+#[tokio::test]
+async fn server_delete_cascades_to_its_channels() {
+    let pool = pool().await;
+    let users = UserRepository::new(&pool);
+    let servers = ServerRepository::new(&pool);
+    let channels = VoiceChannelRepository::new(&pool);
+
+    let suffix = namphar_vc_common::new_id().simple().to_string();
+    let owner = users
+        .create(
+            namphar_vc_common::new_id(),
+            &format!("server_owner_{suffix}"),
+            &format!("server_owner_{suffix}@example.com"),
+            "hash",
+            "Server Owner",
+        )
+        .await
+        .expect("create user");
+
+    let server = servers
+        .create(namphar_vc_common::new_id(), "Test Server", owner.id)
+        .await
+        .expect("create server");
+
+    let channel = channels
+        .create(
+            namphar_vc_common::new_id(),
+            server.id,
+            "general",
+            &format!("sfu-room-{suffix}"),
+            owner.id,
+        )
+        .await
+        .expect("create channel");
+
+    let deleted = servers.delete(server.id).await.expect("delete server");
+    assert!(deleted, "delete must report the server was removed");
+
+    assert!(
+        servers
+            .find_by_id(server.id)
+            .await
+            .expect("query")
+            .is_none(),
+        "server row must be gone"
+    );
+    assert!(
+        channels
+            .find_by_id(channel.id)
+            .await
+            .expect("query")
+            .is_none(),
+        "ON DELETE CASCADE must also remove the server's channels"
+    );
+
+    let deleted_again = servers
+        .delete(server.id)
+        .await
+        .expect("delete an already-gone server");
+    assert!(
+        !deleted_again,
+        "deleting an already-gone server must report false, not error"
     );
 }

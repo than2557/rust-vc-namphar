@@ -479,6 +479,38 @@ pub async fn delete_channel(
     Ok(channel.server_id)
 }
 
+/// Owner-only. Closes every channel's SFU room, then hard-deletes the
+/// server — `ON DELETE CASCADE` takes its membership, channels, channel
+/// members and conversations with it. Returns the member list (fetched
+/// before the delete) so the caller can broadcast `server.deleted`.
+pub async fn delete_server(
+    pool: &PgPool,
+    sfu: &dyn SfuAdapter,
+    server_id: Id,
+    requester_id: Id,
+) -> Result<Vec<Id>, AppError> {
+    let servers = ServerRepository::new(pool);
+    let server = servers
+        .find_by_id(server_id)
+        .await?
+        .ok_or(AppError::NotFound)?;
+    if server.owner_id != Some(requester_id) {
+        return Err(AppError::Forbidden);
+    }
+
+    let member_ids = servers.member_ids(server_id).await?;
+
+    let channels = VoiceChannelRepository::new(pool)
+        .list_for_server(server_id)
+        .await?;
+    for channel in channels {
+        sfu.close_room(&ChannelName(channel.sfu_room_name)).await?;
+    }
+
+    servers.delete(server_id).await?;
+    Ok(member_ids)
+}
+
 /// Registers channel membership server-side — a prerequisite to (and
 /// distinct from) `mint_channel_token`, which actually hands out SFU
 /// credentials. Enforces the 20-participant cap

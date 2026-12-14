@@ -248,6 +248,25 @@ pub async fn delete_channel(
     Ok(StatusCode::NO_CONTENT)
 }
 
+pub async fn delete_server(
+    State(state): State<AppState>,
+    State(sfu): State<Arc<dyn SfuAdapter>>,
+    user: AuthUser,
+    Path(server_id): Path<Id>,
+) -> Result<StatusCode, ApiError> {
+    let member_ids =
+        namphar_vc_voice::delete_server(&state.pool, sfu.as_ref(), server_id, user.user_id).await?;
+
+    let envelope = Envelope::new(
+        EventType::ServerDeleted,
+        Some(user.user_id),
+        json!({ "server_id": server_id }),
+    );
+    state.connections.send_to_users(&member_ids, envelope).await;
+
+    Ok(StatusCode::NO_CONTENT)
+}
+
 pub async fn join_channel(
     State(state): State<AppState>,
     user: AuthUser,

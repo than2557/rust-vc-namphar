@@ -492,6 +492,13 @@ export function getServer(accessToken: string, serverId: string): Promise<Server
   });
 }
 
+export function deleteServer(accessToken: string, serverId: string): Promise<void> {
+  return request<void>(`/servers/${serverId}`, {
+    method: "DELETE",
+    headers: { Authorization: `Bearer ${accessToken}` },
+  });
+}
+
 export function createChannel(
   accessToken: string,
   serverId: string,

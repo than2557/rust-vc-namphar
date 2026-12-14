@@ -329,6 +329,7 @@ fn test_config() -> namphar_vc_config::AppConfig {
         access_token_ttl_seconds: 900,
         refresh_token_ttl_seconds: 2_592_000,
         livekit_url: None,
+        livekit_internal_url: None,
         livekit_api_key: None,
         livekit_api_secret: None,
         livekit_token_ttl_seconds: 60,

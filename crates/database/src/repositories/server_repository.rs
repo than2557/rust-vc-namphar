@@ -111,4 +111,13 @@ impl<'a> ServerRepository<'a> {
         .await?;
         Ok(rows.into_iter().map(|r| r.user_id).collect())
     }
+
+    /// Hard-deletes the server; `ON DELETE CASCADE` takes its membership,
+    /// channels, channel members and conversations with it.
+    pub async fn delete(&self, id: Id) -> Result<bool, sqlx::Error> {
+        let result = sqlx::query!(r#"DELETE FROM servers WHERE id = $1"#, id)
+            .execute(self.pool)
+            .await?;
+        Ok(result.rows_affected() > 0)
+    }
 }

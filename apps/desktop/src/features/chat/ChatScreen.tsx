@@ -75,6 +75,7 @@ export function ChatScreen() {
 
   const callPhase = useCallStore((s) => s.phase);
   const loadServers = useServerStore((s) => s.loadServers);
+  const servers = useServerStore((s) => s.servers);
 
   function startCall(calleeId: string, calleeDisplayName: string) {
     if (!accessToken) return;
@@ -84,6 +85,13 @@ export function ChatScreen() {
   }
 
   const [view, setView] = useState<RailView>("dm");
+  // Deleting a server (by its owner, or by any other member who gets the
+  // `server.deleted` WS event) removes it from `servers` — if that's the one
+  // currently open, fall back to DM view rather than showing a dead sidebar.
+  const effectiveView: RailView =
+    typeof view === "object" && !servers.some((s) => s.id === view.serverId)
+      ? "dm"
+      : view;
   const [draft, setDraft] = useState("");
   const [newChatUsername, setNewChatUsername] = useState("");
   const [showNewChat, setShowNewChat] = useState(false);
@@ -400,7 +408,7 @@ export function ChatScreen() {
       <CallOverlay />
       <VoiceStatusBar />
       <ServerRail
-        view={view}
+        view={effectiveView}
         onSelectDm={() => setView("dm")}
         onSelectServer={(serverId) => setView({ serverId })}
       />
@@ -453,8 +461,8 @@ export function ChatScreen() {
           </div>
         </div>
 
-        {typeof view === "object" ? (
-          <ChannelSidebar serverId={view.serverId} />
+        {typeof effectiveView === "object" ? (
+          <ChannelSidebar serverId={effectiveView.serverId} />
         ) : (
           <>
             <div className="flex flex-col gap-2 border-b border-neutral-800 px-4 py-3">

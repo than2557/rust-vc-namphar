@@ -117,6 +117,10 @@ export interface VoiceChannelDeletedPayload {
   server_id: string;
 }
 
+export interface ServerDeletedPayload {
+  server_id: string;
+}
+
 export interface VoiceChannelMemberJoinedOrLeftPayload {
   user_id: string;
   member_count: number;

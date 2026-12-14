@@ -156,7 +156,10 @@ pub fn build_router(
             "/servers",
             get(voice::list_servers).post(voice::create_server),
         )
-        .route("/servers/{server_id}", get(voice::get_server))
+        .route(
+            "/servers/{server_id}",
+            get(voice::get_server).delete(voice::delete_server),
+        )
         .route("/servers/{server_id}/join", post(voice::join_server))
         .route("/servers/{server_id}/channels", post(voice::create_channel))
         .route(

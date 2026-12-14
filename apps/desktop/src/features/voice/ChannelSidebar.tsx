@@ -62,6 +62,7 @@ export function ChannelSidebar({ serverId }: ChannelSidebarProps) {
   const openServer = useServerStore((s) => s.openServer);
   const createChannel = useServerStore((s) => s.createChannel);
   const deleteChannel = useServerStore((s) => s.deleteChannel);
+  const deleteServer = useServerStore((s) => s.deleteServer);
   const joinVoiceChannel = useServerStore((s) => s.joinVoiceChannel);
   const kickParticipant = useServerStore((s) => s.kickParticipant);
 
@@ -114,6 +115,32 @@ export function ChannelSidebar({ serverId }: ChannelSidebarProps) {
     }
   }
 
+  async function handleCopyId() {
+    try {
+      await navigator.clipboard.writeText(serverId);
+    } catch {
+      setLocalError("Could not copy to clipboard");
+    }
+  }
+
+  async function handleDeleteServer() {
+    if (
+      !accessToken ||
+      !window.confirm(
+        `Delete "${server?.name ?? "this server"}"? This removes it and all its voice channels for every member. This can't be undone.`,
+      )
+    ) {
+      return;
+    }
+    try {
+      await deleteServer(accessToken, serverId);
+    } catch (err) {
+      setLocalError(
+        err instanceof Error ? err.message : "Could not delete server",
+      );
+    }
+  }
+
   async function handleKick(channelId: string, targetUserId: string) {
     if (!accessToken) return;
     try {
@@ -128,9 +155,29 @@ export function ChannelSidebar({ serverId }: ChannelSidebarProps) {
   return (
     <div className="flex flex-1 flex-col overflow-hidden">
       <div className="border-b border-neutral-800 px-4 py-3">
-        <p className="truncate text-sm font-semibold">
-          {server?.name ?? "Server"}
-        </p>
+        <div className="flex items-center justify-between gap-2">
+          <p className="truncate text-sm font-semibold">
+            {server?.name ?? "Server"}
+          </p>
+          <div className="flex shrink-0 items-center gap-2">
+            <button
+              onClick={() => void handleCopyId()}
+              title="Copy server ID to invite someone"
+              className="text-xs text-neutral-500 hover:text-neutral-300"
+            >
+              Copy ID
+            </button>
+            {isOwner && (
+              <button
+                onClick={() => void handleDeleteServer()}
+                title="Delete server"
+                className="text-xs text-neutral-500 hover:text-red-400"
+              >
+                Delete
+              </button>
+            )}
+          </div>
+        </div>
         <p className="text-xs text-neutral-500">Voice channels</p>
       </div>
 
