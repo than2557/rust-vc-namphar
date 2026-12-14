@@ -23,6 +23,8 @@ interface ServerState {
   voiceConnectionState: VoiceConnectionState;
   isMuted: boolean;
   isSpeaking: boolean;
+  audioInputDeviceId: string | null;
+  audioOutputDeviceId: string | null;
   error: string | null;
 
   loadServers: (accessToken: string) => Promise<void>;
@@ -39,6 +41,10 @@ interface ServerState {
   joinVoiceChannel: (accessToken: string, channelId: string) => Promise<void>;
   leaveVoiceChannel: (accessToken: string) => Promise<void>;
   toggleMute: () => void;
+  switchAudioDevice: (
+    kind: "audioinput" | "audiooutput",
+    deviceId: string,
+  ) => Promise<void>;
   kickParticipant: (
     accessToken: string,
     channelId: string,
@@ -95,6 +101,8 @@ export const useServerStore = create<ServerState>((set, get) => ({
   voiceConnectionState: "disconnected",
   isMuted: false,
   isSpeaking: false,
+  audioInputDeviceId: null,
+  audioOutputDeviceId: null,
   error: null,
 
   loadServers: async (accessToken) => {
@@ -210,7 +218,15 @@ export const useServerStore = create<ServerState>((set, get) => ({
         channelId,
       );
 
-      const instance = new Room();
+      const { audioInputDeviceId, audioOutputDeviceId } = get();
+      const instance = new Room({
+        audioCaptureDefaults: audioInputDeviceId
+          ? { deviceId: audioInputDeviceId }
+          : undefined,
+        audioOutput: audioOutputDeviceId
+          ? { deviceId: audioOutputDeviceId }
+          : undefined,
+      });
       room = instance;
 
       instance.on(
@@ -254,6 +270,14 @@ export const useServerStore = create<ServerState>((set, get) => ({
       });
 
       instance.on(RoomEvent.Disconnected, () => {
+        // This handler stays attached to `instance` for its whole lifetime,
+        // but a fast leave-then-rejoin (observed live: a join failing after
+        // the SFU connect already succeeded, immediately retried) replaces
+        // module-local `room` with a newer instance before this one's own
+        // disconnect confirmation arrives from the server — without this
+        // guard it then wipes out the *new* connection's state instead of
+        // its own.
+        if (room !== instance) return;
         cleanupRoom();
         set({
           activeChannelId: null,
@@ -312,6 +336,16 @@ export const useServerStore = create<ServerState>((set, get) => ({
     set({ isMuted: next });
     const channelId = get().activeChannelId;
     if (channelId) sendMemberUpdate(channelId, { is_muted: next });
+  },
+
+  switchAudioDevice: async (kind, deviceId) => {
+    if (!room) return;
+    await room.switchActiveDevice(kind, deviceId);
+    set(
+      kind === "audioinput"
+        ? { audioInputDeviceId: deviceId }
+        : { audioOutputDeviceId: deviceId },
+    );
   },
 
   kickParticipant: async (accessToken, channelId, userId) => {

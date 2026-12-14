@@ -404,9 +404,9 @@ export function ChatScreen() {
   return (
     <div className="flex h-full flex-col bg-neutral-950 text-neutral-100">
       <ConnectionBanner status={connectionStatus} />
+      <VoiceStatusBar />
       <div className="flex min-h-0 flex-1">
       <CallOverlay />
-      <VoiceStatusBar />
       <ServerRail
         view={effectiveView}
         onSelectDm={() => setView("dm")}
