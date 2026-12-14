@@ -61,6 +61,8 @@ services:
       RUST_LOG: ${RUST_LOG:-info}
     ports:
       - "8080:8080"
+    volumes:
+      - api_data:/app/data
 
   livekit:
     image: livekit/livekit-server:latest
@@ -103,5 +105,6 @@ services:
 
 volumes:
   postgres_data:
+  api_data:
   caddy_data:
   caddy_config:

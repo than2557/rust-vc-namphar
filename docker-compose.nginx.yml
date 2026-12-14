@@ -1,0 +1,48 @@
+# Personal single-machine alternative to the `caddy` service in
+# docker-compose.yml - not part of the project's documented default
+# deployment (see docs/architecture/deployment.md and
+# infrastructure/nginx/README.md). Run alongside docker-compose.yml with an
+# explicit service list that omits `caddy`, e.g.:
+#
+#   docker compose -f docker-compose.yml -f docker-compose.nginx.yml \
+#     up -d postgres redis api-server livekit coturn nginx certbot
+#
+# docker compose would otherwise auto-merge a file named
+# docker-compose.override.yml and try to start both `caddy` and `nginx` on
+# the same host ports 80/443 - this file is deliberately named so that only
+# happens when you ask for it with -f, and the service list above skips
+# `caddy` explicitly either way.
+
+name: namphar-vc
+
+services:
+  nginx:
+    image: nginx:1.27-alpine
+    restart: unless-stopped
+    depends_on:
+      - api-server
+      - livekit
+    volumes:
+      - ./infrastructure/nginx/nginx.conf:/etc/nginx/nginx.conf:ro
+      - certbot_etc:/etc/letsencrypt:ro
+      - certbot_www:/var/www/certbot:ro
+    ports:
+      - "80:80"
+      - "443:443"
+
+  certbot:
+    image: certbot/certbot:latest
+    restart: unless-stopped
+    volumes:
+      - certbot_etc:/etc/letsencrypt
+      - certbot_www:/var/www/certbot
+    # Renews twice a day (certbot no-ops unless the cert is due); run
+    # infrastructure/nginx/init-letsencrypt.sh once first to obtain the
+    # initial certificate before this loop has anything to renew.
+    entrypoint: >-
+      /bin/sh -c "trap exit TERM; while :; do certbot renew --webroot -w
+      /var/www/certbot; sleep 12h & wait $$!; done;"
+
+volumes:
+  certbot_etc:
+  certbot_www:
