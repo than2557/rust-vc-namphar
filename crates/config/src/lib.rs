@@ -31,6 +31,14 @@ pub struct AppConfig {
     pub refresh_token_ttl_seconds: i64,
     /// LiveKit server URL handed to clients (wss://...).
     pub livekit_url: Option<String>,
+    /// LiveKit URL the server itself uses for room-management API calls
+    /// (`RoomClient`/Twirp) — distinct from `livekit_url` whenever clients
+    /// and the server reach LiveKit through different hostnames, e.g. a
+    /// Docker Compose deployment where clients dial the host-published port
+    /// (`ws://localhost:7880`) but the server must use the internal service
+    /// name (`http://livekit:7880`). Defaults to `livekit_url` when unset,
+    /// which is correct whenever both are reachable the same way.
+    pub livekit_internal_url: Option<String>,
     /// LiveKit API key (server-side only, never sent to the client).
     pub livekit_api_key: Option<String>,
     /// LiveKit API secret (server-side only, never sent to the client).
@@ -81,6 +89,9 @@ impl AppConfig {
             access_token_ttl_seconds: parse_or("ACCESS_TOKEN_TTL_SECONDS", 15 * 60)?,
             refresh_token_ttl_seconds: parse_or("REFRESH_TOKEN_TTL_SECONDS", 30 * 24 * 60 * 60)?,
             livekit_url: env::var("LIVEKIT_URL").ok(),
+            livekit_internal_url: env::var("LIVEKIT_INTERNAL_URL")
+                .ok()
+                .or_else(|| env::var("LIVEKIT_URL").ok()),
             livekit_api_key: env::var("LIVEKIT_API_KEY").ok(),
             livekit_api_secret: env::var("LIVEKIT_API_SECRET").ok(),
             livekit_token_ttl_seconds: parse_or("LIVEKIT_TOKEN_TTL_SECONDS", 60)?,

@@ -33,12 +33,16 @@ pub struct LiveKitAdapter {
 }
 
 impl LiveKitAdapter {
-    pub fn new(livekit_url: &str, api_key: &str, api_secret: &str) -> Self {
-        let service_host = to_http_url(livekit_url);
+    /// `client_ws_url` is handed out to desktop clients; `internal_url` is
+    /// what the server itself dials for room-management API calls — they
+    /// differ whenever clients and the server reach LiveKit through
+    /// different hostnames (see `AppConfig::livekit_internal_url`).
+    pub fn new(client_ws_url: &str, internal_url: &str, api_key: &str, api_secret: &str) -> Self {
+        let service_host = to_http_url(internal_url);
         Self {
             api_key: api_key.to_string(),
             api_secret: api_secret.to_string(),
-            client_ws_url: livekit_url.to_string(),
+            client_ws_url: client_ws_url.to_string(),
             room_client: RoomClient::with_api_key(&service_host, api_key, api_secret),
         }
     }

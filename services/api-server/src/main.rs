@@ -39,7 +39,13 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         &config.livekit_api_secret,
     ) {
         (Some(url), Some(key), Some(secret)) => {
-            Arc::new(namphar_vc_voice::LiveKitAdapter::new(url, key, secret))
+            let internal_url = config.livekit_internal_url.as_deref().unwrap_or(url);
+            Arc::new(namphar_vc_voice::LiveKitAdapter::new(
+                url,
+                internal_url,
+                key,
+                secret,
+            ))
         }
         _ => {
             tracing::warn!(
